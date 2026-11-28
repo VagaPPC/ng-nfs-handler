@@ -96,7 +96,12 @@ $(BUILD)/libnfs.a: $(LIBNFS_OBJ)
 	rm -f $@
 	$(AR) rcs $@ $^
 
+ifeq ($(PLATFORM),os3)
 all: pktlog nfsdismount nfsls handler notifytest
+else
+# OS4 e MorphOS: gli strumenti esistono solo per OS3
+all: handler
+endif
 
 notifytest: $(BUILD)/NotifyTest
 
