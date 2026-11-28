@@ -7,8 +7,10 @@
 #   make PLATFORM=os4 handler -> build/os4/nfs-handler (clib4)
 #   make PLATFORM=os4 probe   -> build/os4/clib4probe
 #
+#   make PLATFORM=mos handler -> build/mos/nfs-handler (MorphOS)
+#
 # Piattaforme previste: os3 | os4 | mos | aros
-# Implementate: os3, os4.
+# Implementate: os3, os4, mos.
 
 PLATFORM ?= os3
 .DEFAULT_GOAL := all
@@ -56,7 +58,16 @@ COMPAT_SRC :=
 OPTFLAGS   := -O2 -mcrt=clib4 -D__USE_INLINE__ -Wno-deprecated-declarations
 endif
 ifeq ($(PLATFORM),mos)
-$(error PLATFORM=mos non ancora implementato)
+# MorphOS: ppc-morphos-gcc (AmigaPorts + SDK ufficiale). Come OS3: niente
+# startup code ne' libc dell'SDK nell'handler, minilibc; entry __start in
+# plat_mos.c. make MOS_PREFIX=/percorso se non e' in /opt/ppc-morphos
+MOS_PREFIX ?= $(firstword $(wildcard /opt/ppc-morphos) $(wildcard $(HOME)/toolchains/ppc-morphos))
+CC          := $(MOS_PREFIX)/bin/ppc-morphos-gcc
+AR          := $(MOS_PREFIX)/bin/ppc-morphos-ar
+CPUFLAGS    :=
+COMPAT_DIR  := src/net
+COMPAT_SRC  := src/net/amiga_compat.c
+OPTFLAGS    := -O2 -noixemul -fno-toplevel-reorder -DUSE_INLINE_STDARG
 endif
 ifeq ($(PLATFORM),aros)
 $(error PLATFORM=aros non ancora implementato)
@@ -103,6 +114,10 @@ PLAT_INC    := -Isrc/platform -Isrc/libc
 ifeq ($(PLATFORM),os4)
 HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o \
                $(BUILD)/obj/src/dos/nfs-handler.o
+else ifeq ($(PLATFORM),mos)
+# plat_mos.o per primo: __start e' la sua prima funzione
+HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o \
+               $(BUILD)/obj/src/dos/nfs-handler.o
 else
 HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/start.o \
                $(BUILD)/obj/src/dos/nfs-handler.o \
@@ -119,7 +134,8 @@ $(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c $(HANDLER_DEPS)
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
 
-$(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o: $(PLAT_DIR)/plat_$(PLATFORM).c $(HANDLER_DEPS)
+$(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o: $(PLAT_DIR)/plat_$(PLATFORM).c $(HANDLER_DEPS) \
+                                            $(wildcard src/platform/os3/plat_os3.c)
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
 
@@ -135,6 +151,10 @@ ifeq ($(PLATFORM),os4)
 $(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/libnfs.a
 	$(CC) -mcrt=clib4 -nostartfiles -o $@ \
 	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(OS4_SDK)/clib4/lib/crtend.o
+else ifeq ($(PLATFORM),mos)
+$(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/libnfs.a
+	$(CC) -noixemul -nostartfiles -nostdlib -o $@ \
+	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(BUILD)/obj/src/libc/minilibc.o -labox -lgcc
 else
 # start.o DEVE essere il primo oggetto
 $(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/libnfs.a
@@ -180,9 +200,9 @@ $(BUILD)/NFSDismount: tools/nfsdismount/nfsdismount.c | $(BUILD)
 	$(CC) $(TOOL_CFLAGS) $(TOOL_LDFLAGS) -o $@ $<
 
 # ------------------------------------------------------------------- dist --
-# Archivio di rilascio unico OS3 + OS4: binari (senza simboli), mountlist
+# Archivio di rilascio unico OS3 + OS4 + MorphOS: binari (senza simboli), mountlist
 # con icona per ciascun sistema, documentazione, licenze e sorgenti completi
-# (richiesti dalla LGPL). Ricompila entrambe le piattaforme con sub-make.
+# (richiesti dalla LGPL). Ricompila tutte le piattaforme con sub-make.
 # In Source/ vanno SOLO i file tracciati da git: le mountlist con i dati
 # della rete locale (test/*/local/, escluse da git) non devono uscire.
 DIST_TOP  := build/dist
@@ -195,15 +215,21 @@ OS4_STRIP := $(firstword $(wildcard /opt/ppc-amigaos/bin/ppc-amigaos-strip) \
 DIST_OS4_SDK := $(or $(OS4_SDK),$(firstword $(wildcard /opt/ppc-amigaos/ppc-amigaos/SDK) \
                 $(wildcard $(HOME)/toolchains/ppc-amigaos-rootfs/opt/ppc-amigaos/ppc-amigaos/SDK)))
 CLIB4_LICENSE := $(DIST_OS4_SDK)/clib4/LICENSE
+DIST_MOS_PREFIX := $(or $(MOS_PREFIX),$(firstword $(wildcard /opt/ppc-morphos) \
+                   $(wildcard $(HOME)/toolchains/ppc-morphos)))
+MOS_STRIP := $(DIST_MOS_PREFIX)/bin/ppc-morphos-strip
 
 dist:
 	@command -v $(OS3_STRIP) >/dev/null || { echo "m68k-amigaos-strip non trovato: make dist M68K_PREFIX=..."; exit 1; }
 	@test -f $(CLIB4_LICENSE) || { echo "LICENSE di clib4 non trovata: make dist OS4_SDK=..."; exit 1; }
+	@test -x $(MOS_STRIP) || { echo "ppc-morphos-strip non trovato: make dist MOS_PREFIX=..."; exit 1; }
 	$(MAKE) PLATFORM=os3 nfsdismount nfsls handler notifytest
 	$(MAKE) PLATFORM=os4 handler
+	$(MAKE) PLATFORM=mos MOS_PREFIX=$(DIST_MOS_PREFIX) handler
 	rm -rf $(DIST_TOP) build/NG-nfs-handler.lha
 	mkdir -p $(DIST_DIR)/OS3/L $(DIST_DIR)/OS3/C $(DIST_DIR)/OS3/Tools \
-	         $(DIST_DIR)/OS4/L $(DIST_DIR)/Docs $(DIST_DIR)/Source
+	         $(DIST_DIR)/OS4/L $(DIST_DIR)/MOS/L $(DIST_DIR)/MOS/C \
+	         $(DIST_DIR)/Docs $(DIST_DIR)/Source
 	cp build/os3/nfs-handler $(DIST_DIR)/OS3/L/
 	cp build/os3/NFSDismount $(DIST_DIR)/OS3/C/
 	cp build/os3/nfsls build/os3/NotifyTest $(DIST_DIR)/OS3/Tools/
@@ -211,8 +237,14 @@ dist:
 	             $(DIST_DIR)/OS3/Tools/nfsls $(DIST_DIR)/OS3/Tools/NotifyTest
 	cp build/os4/nfs-handler $(DIST_DIR)/OS4/L/
 	$(OS4_STRIP) $(DIST_DIR)/OS4/L/nfs-handler
+	cp build/mos/nfs-handler $(DIST_DIR)/MOS/L/
+	@# MorphOS: __abox__ (eseguibile nativo) e __start (ingresso) restano
+	$(MOS_STRIP) --strip-unneeded -K __abox__ -K __start -R .comment \
+	             $(DIST_DIR)/MOS/L/nfs-handler
+	cp $(DIST_DIR)/OS3/C/NFSDismount $(DIST_DIR)/MOS/C/
 	cp -r dist/OS3/Storage $(DIST_DIR)/OS3/
 	cp -r dist/OS4/Storage $(DIST_DIR)/OS4/
+	cp -r dist/MOS/Storage $(DIST_DIR)/MOS/
 	cp doc/nfs-handler.txt doc/nfs-handler.it.txt COPYING $(DIST_DIR)/Docs/
 	cp libnfs/COPYING $(DIST_DIR)/Docs/COPYING.libnfs
 	cp $(CLIB4_LICENSE) $(DIST_DIR)/Docs/COPYING.clib4

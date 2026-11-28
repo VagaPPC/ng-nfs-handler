@@ -16,12 +16,21 @@
 #include <unistd.h>
 #include <exec/types.h>
 #include <proto/exec.h>
+#ifdef __MORPHOS__
+#include <proto/socket.h>
+typedef LONG socklen_t;           /* l'SDK MorphOS (libnix) non lo definisce */
+#else
 #include <proto/bsdsocket.h>
+#endif
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <sys/ioctl.h>
+
+#ifndef IFNAMSIZ                  /* MorphOS: net/if.h non incluso */
+#define IFNAMSIZ 16
+#endif
 
 extern struct Library *SocketBase;
 
@@ -126,6 +135,40 @@ int amiga_fcntl(int fd, int cmd, ...);
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW   0x00100000
 #endif
+/* MorphOS: l'SDK (libnix) non ha IPv6, O_SYNC, i lock di fcntl e i tipi di
+ * statvfs; le interfacce di rete stanno in net/if.h. Come su OS3 il codice
+ * IPv6 di libnfs si compila ma non si esegue mai. */
+#ifdef __MORPHOS__
+#include <stdint.h>
+#include <net/if.h>
+#ifndef AF_INET6
+#define AF_INET6     28
+struct in6_addr { unsigned char s6_addr[16]; };
+struct sockaddr_in6 {
+    u_char          sin6_pad;
+    u_char          sin6_family;
+    u_short         sin6_port;
+    uint32_t        sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    uint32_t        sin6_scope_id;
+};
+#endif
+#ifndef O_SYNC
+#define O_SYNC       O_FSYNC
+#endif
+#ifndef F_RDLCK
+#define F_RDLCK      1
+#define F_UNLCK      2
+#define F_WRLCK      3
+#endif
+typedef uint64_t fsblkcnt_t;
+typedef uint64_t fsfilcnt_t;
+/* unistd.h di libnix le mappa su usergroup.library: si usano quelle della
+ * minilibc (UID/GID vengono comunque dalla mountlist) */
+#undef getuid
+#undef getgid
+#endif
+
 /* La sockaddr_in6 dell'NDK non ha sin6_len. Gli stack OS3 non supportano
  * IPv6: il codice IPv6 di libnfs viene compilato ma mai eseguito, quindi
  * rimappiamo il campo su uno innocuo. */

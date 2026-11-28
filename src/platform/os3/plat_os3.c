@@ -27,8 +27,13 @@
 
 struct ExecBase   *SysBase;
 struct DosLibrary *DOSBase;
+#ifdef __MORPHOS__
+struct Library    *TimerBase;     /* proto/timer.h di MorphOS */
+#else
 struct Device     *TimerBase;
+#endif
 
+#ifndef PLAT_OWN_ENTRY           /* MorphOS: avvio proprio in plat_mos.c */
 int handler_entry(void);          /* chiamata da start.s */
 
 int handler_entry(void)
@@ -48,6 +53,7 @@ int handler_entry(void)
     CloseLibrary((struct Library *)DOSBase);
     return 0;
 }
+#endif
 
 LONG plat_gmt_offset(void)
 {
@@ -67,7 +73,7 @@ LONG plat_gmt_offset(void)
 ULONG plat_eclock_open(struct Device *timer)
 {
     struct EClockVal ev;
-    TimerBase = timer;
+    TimerBase = (void *)timer;
     return TimerBase ? ReadEClock(&ev) : 0;
 }
 

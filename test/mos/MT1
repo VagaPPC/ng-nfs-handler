@@ -1,0 +1,8 @@
+/* Prima prova MorphOS: avvio e smontaggio dell'handler con un server
+   inesistente (nessun accesso alla rete). Richiede Assign NGNFS: */
+Handler   = NGNFS:build/mos/nfs-handler
+StackSize = 65536
+Priority  = 5
+GlobVec   = -1
+Activate  = 1
+Startup   = "SERVER=192.168.1.100 EXPORT=/export/amiga VOLUME=MTV1 TIMEOUT=5 LOG=NGNFS:build/mos-mt1.log"
