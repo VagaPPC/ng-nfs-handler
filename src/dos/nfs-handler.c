@@ -173,9 +173,26 @@ static struct Process     *me;
 static struct MsgPort     *pktport;
 static struct DeviceNode  *devnode;
 static struct DosList     *volnode;
+/* TRUE mentre nfs_destroy_context() chiama le callback con un errore: in
+ * quel momento non si devono accodare RPC nuove (assert di libnfs,
+ * init.c: outqueue vuota, e l'handler si fermava) */
+static BOOL nfs_destroying;
 static char                devname[64];
 
 static struct nfs_context *nfs;
+/* chiude il contesto libnfs con nfs_destroying attivo; _keep lascia il
+ * puntatore a chi lo azzera dopo */
+static void destroy_nfs_keep(void)
+{
+    nfs_destroying = TRUE;
+    nfs_destroy_context(nfs);
+    nfs_destroying = FALSE;
+}
+
+static void destroy_nfs(void)
+{
+    if (nfs) { destroy_nfs_keep(); nfs = NULL; }
+}
 static int                 mstate = MS_IDLE;
 static BOOL                nfs_reset;       /* distruggere il contesto nel loop */
 static ULONG               ticks;           /* battiti del timer (HEARTBEAT_SECS) */
@@ -849,7 +866,8 @@ static void exd_fill(struct Req *r)
                 snprintf(r->path, len, "%s/%s",
                          strcmp(l->path, "/") ? l->path : "", e->name);
                 r->ent = e;
-                if (!nfs_stat64_async(nfs, r->path, cb_exd_link, r)) return;
+                if (!nfs_destroying &&
+                    !nfs_stat64_async(nfs, r->path, cb_exd_link, r)) return;
                 free(r->path); r->path = NULL;
             }
             exd_add(r, e->name, FALSE, e->size, e->mtime.tv_sec, e->mode,
@@ -890,14 +908,67 @@ static void cb_exd_opendir(int err, struct nfs_context *n, void *data, void *pri
 /* Richieste asincrone                                                      */
 /* ------------------------------------------------------------------------ */
 
+/* Risposta d'errore giusta per il tipo di pacchetto. DOSFALSE (0) va bene
+ * per i pacchetti booleani o che restituiscono un lock, ma per READ/WRITE
+ * 0 significa "0 byte" (fine file: Copy chiudeva un file troncato senza
+ * errore dopo una riconnessione fallita), per SEEK e SET_FILE_SIZE e' una
+ * posizione/dimensione valida: lì l'errore e' -1. I DosPacket64 di OS4 si
+ * rispondono con reply64. */
+static void reply_err(struct DosPacket *pkt, LONG err)
+{
+    switch (pkt->dp_Type) {
+    case ACTION_READ:
+    case ACTION_WRITE:
+    case ACTION_SEEK:
+    case ACTION_SET_FILE_SIZE:
+        reply(pkt, -1, err);
+        return;
+#ifdef __amigaos4__
+    case ACTION_CHANGE_FILE_POSITION64:
+    case ACTION_CHANGE_FILE_SIZE64:
+        reply64(pkt, 0, err);           /* booleani */
+        return;
+    case ACTION_GET_FILE_POSITION64:
+    case ACTION_GET_FILE_SIZE64:
+        reply64(pkt, -1LL, err);
+        return;
+#endif
+    default:                            /* MorphOS SEEK64/SET_FILE_SIZE64: DOSFALSE */
+        reply(pkt, DOSFALSE, err);
+        return;
+    }
+}
+
 static struct Req *new_req(struct DosPacket *pkt)
 {
     struct Req *r = calloc(1, sizeof(*r));
-    if (!r) { reply(pkt, DOSFALSE, ERROR_NO_FREE_STORE); return NULL; }
+    if (!r) { reply_err(pkt, ERROR_NO_FREE_STORE); return NULL; }
     r->pkt = pkt;
     active_reqs++;
     if (opt_log && eclock_freq) { r->m_rpc0 = rpc_calls; r->m_t0 = plat_eclock_read(); }
     return r;
+}
+
+/* pacchetti la cui risposta d'errore non e' il res1 passato dai percorsi
+ * comuni (ensure_open, cb_reopen, mount fallito): vedi reply_err */
+static BOOL special_err(LONG type)
+{
+    switch (type) {
+#ifdef __amigaos4__
+    case ACTION_CHANGE_FILE_POSITION64:
+    case ACTION_CHANGE_FILE_SIZE64:
+    case ACTION_GET_FILE_POSITION64:
+    case ACTION_GET_FILE_SIZE64:
+        return TRUE;
+#endif
+#ifdef __MORPHOS__
+    case ACTION_SEEK64:
+    case ACTION_SET_FILE_SIZE64:
+        return TRUE;
+#endif
+    default:
+        return FALSE;
+    }
 }
 
 static void end_req(struct Req *r, LONG res1, LONG res2)
@@ -912,7 +983,8 @@ static void end_req(struct Req *r, LONG res1, LONG res2)
     if (r->pkt && r->is64) reply64(r->pkt, res2 == 0 ? -1LL : 0LL, res2);
     else
 #endif
-    if (r->pkt) reply(r->pkt, res1, res2);
+    if (r->pkt && res2 && special_err(r->pkt->dp_Type)) reply_err(r->pkt, res2);
+    else if (r->pkt) reply(r->pkt, res1, res2);
     free(r->ci_parent);
     free(r->src);
     free(r->dst);
@@ -1776,7 +1848,7 @@ static void connection_lost(const char *why)
     struct NFile *f;
     struct NNotify *nn;
     plog("!! connessione persa (%s): reset, rimount al prossimo accesso", why);
-    if (nfs) { nfs_destroy_context(nfs); nfs = NULL; }
+    destroy_nfs();
     mstate = MS_IDLE;
     nfs_reset = FALSE;
     for (f = files; f; f = f->next) { f->fh = NULL; f->dirty = FALSE; }
@@ -1844,7 +1916,13 @@ static void cb_flush(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
     (void)n; (void)data;
-    if (err && !r->done) r->done = map_err(err);
+    if (err) {
+        /* non si sa quale file ha fallito: tutti di nuovo "da confermare",
+         * il prossimo FLUSH o la chiusura rifaranno il COMMIT */
+        struct NFile *f;
+        for (f = files; f; f = f->next) if (f->fh) f->dirty = TRUE;
+        if (!r->done) r->done = map_err(err);
+    }
     if (--r->ival == 0) end_req(r, r->done ? DOSFALSE : DOSTRUE, r->done);
 }
 
@@ -1954,9 +2032,18 @@ static void cb_protect_stat(int err, struct nfs_context *n, void *data, void *pr
     (void)n;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     mode = (int)(st->nfs_mode & 07077);
-    if (!(r->ival & FIBF_READ))    mode |= 0400;
-    if (!(r->ival & FIBF_WRITE))   mode |= 0200;
-    if (!(r->ival & FIBF_EXECUTE)) mode |= 0100;
+    if ((st->nfs_mode & 0170000) == 0040000) {
+        /* Cartelle: RWE su Amiga non contano (spesso mancano 'e' o 'w') e
+         * Copy CLONE / DOpus le ricopiano; su Unix una cartella senza x o
+         * w per il proprietario non si attraversa piu' o non accetta file
+         * nuovi, e la copia dei file successivi falliva. Proprietario
+         * sempre rwx. */
+        mode |= 0700;
+    } else {
+        if (!(r->ival & FIBF_READ))    mode |= 0400;
+        if (!(r->ival & FIBF_WRITE))   mode |= 0200;
+        if (!(r->ival & FIBF_EXECUTE)) mode |= 0100;
+    }
     if (mode == (int)(st->nfs_mode & 07777)) {      /* niente da cambiare */
         end_req(r, DOSTRUE, 0);
         return;
@@ -2042,7 +2129,7 @@ static LONG fail_pending(LONG err)
     struct Node *nd;
     LONG n = 0;
     while ((nd = RemHead(&pending))) {
-        reply((struct DosPacket *)nd->ln_Name, DOSFALSE, err);
+        reply_err((struct DosPacket *)nd->ln_Name, err);
         n++;
     }
     return n;
@@ -2106,7 +2193,7 @@ static BOOL need_mount(struct DosPacket *pkt)
         /* il contesto puo' restare con un socket mezzo aperto ("Trying to
          * connect while already connected" ai tentativi successivi):
          * il prossimo mount riparte da zero */
-        nfs_destroy_context(nfs);
+        destroy_nfs_keep();
         nfs = NULL;
         fail_pending(ERROR_NO_DISK);
         return FALSE;
@@ -2126,7 +2213,7 @@ static void mount_timeout(void)
     plog("!! mount %s:%s: nessuna risposta in %ld s", opt_server, opt_export,
          (long)opt_timeout);
     mstate = MS_IDLE;
-    if (nfs) { nfs_destroy_context(nfs); nfs = NULL; }
+    destroy_nfs();
     nfs_reset = FALSE;              /* cb_mount puo' averlo rimesso */
     fail_pending(ERROR_NO_DISK);
 }
@@ -2162,6 +2249,7 @@ static void dispatch(struct DosPacket *pkt)
             if (f->dirty && f->fh) {
                 f->dirty = FALSE;
                 if (nfs_fsync_async(nfs, f->fh, cb_flush, r)) {
+                    f->dirty = TRUE;    /* non partito: resta da confermare */
                     if (!r->done) r->done = ERROR_NO_DISK;
                     if (--r->ival == 0) { end_req(r, DOSFALSE, r->done); return; }
                 }
@@ -3040,7 +3128,7 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
     if (a[10]) opt_wsize = *(LONG *)a[10];
     if (a[11]) opt_sync = streqi((char *)a[11], "YES");
     if (a[12]) opt_umask = strtol((char *)a[12], NULL, 8) & 0777;
-    if (a[13]) opt_readonly = TRUE;
+    opt_readonly = a[13] != 0;      /* anche FALSE: READONLY=NO nell'icona */
     if (opt_wsize < 1024) opt_wsize = 1024;
     if (a[14]) opt_par = *(LONG *)a[14];
     if (opt_par < 1) opt_par = 1;
@@ -3319,7 +3407,7 @@ void handler_main(const struct HandlerStartup *hs)
         if (lost) connection_lost("errore sul socket");
 
         if (nfs_reset && nfs) {
-            nfs_destroy_context(nfs);
+            destroy_nfs_keep();
             nfs = NULL;
             nfs_reset = FALSE;
         }
@@ -3421,7 +3509,7 @@ void handler_main(const struct HandlerStartup *hs)
                 plog("   in pausa: rifiutato %ld da '%s'", (long)pkt->dp_Type,
                      pkt->dp_Port && pkt->dp_Port->mp_SigTask
                          ? ((struct Task *)pkt->dp_Port->mp_SigTask)->tc_Node.ln_Name : "?");
-                reply(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+                reply_err(pkt, ERROR_DEVICE_NOT_MOUNTED);
             }
         }
     }
@@ -3429,14 +3517,19 @@ void handler_main(const struct HandlerStartup *hs)
     while (locks) free_lock(locks);
     while (files) free_file(files);
     plog("   totale RPC inviate: %lu", (unsigned long)rpc_calls);
-    if (nfs) { nfs_destroy_context(nfs); nfs = NULL; }
+    destroy_nfs();
     amiga_socket_exit();
     rem_volume();
     plog("==== uscita (%s) ====", !die_pkt ? "orfano" :
          die_pkt->dp_Type == ACTION_DIE ? "ACTION_DIE" : "ACTION_SHUTDOWN");
     plog_close();                    /* prima di Forbid: Close puo' aspettare */
+    opt_log = NULL;                  /* niente piu' righe: reply() non riapre il log */
 
     Forbid();
+    /* arrivati dopo la pausa: errore adatto al tipo (READ non deve
+     * sembrare fine file); quelli che arrivano dopo li rifiuta plat_detach */
+    while ((msg = GetMsg(pktport)))
+        reply_err((struct DosPacket *)msg->mn_Node.ln_Name, ERROR_DEVICE_NOT_MOUNTED);
     plat_detach(devnode, pktport, die_pkt);
     /* la porta dei notify resta se ci sono messaggi non restituiti (non
      * succede: DIE viene rifiutato finche' ci sono notify attivi) */
