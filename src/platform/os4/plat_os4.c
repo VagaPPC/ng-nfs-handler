@@ -353,6 +353,15 @@ void plat_volume_remove(struct DosList *vol)
 }
 #endif
 
+BOOL plat_volume_rename(struct DosList *vol, const char *name)
+{
+    BOOL ok;
+    IDOS->LockDosList(LDF_VOLUMES | LDF_WRITE);
+    ok = IDOS->RenameDosEntry(vol, (STRPTR)name) != 0;
+    IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
+    return ok;
+}
+
 void plat_disk_event(BOOL inserted)
 {
     IDOS->NonBlockingModifyDosEntry(NULL, inserted ? NBM_DISKINSERTED : NBM_DISKREMOVED,

@@ -28,6 +28,12 @@ List NAS:link_a_dir1/ >>$O *>>$O
 Copy NAS:dir1/sub/file.bin RAM:rt/ >>$O *>>$O
 Echo "rc=$RC" >>$O
 Copy RAM:rt/file.bin NGNFS:build/os4-copy.bin >>$O *>>$O
+Echo "== assign (List NGTEST: deve mostrare solo sub, NGTEST:/ la radice)" >>$O *>>$O
+Assign NGTEST: NAS:dir1 >>$O *>>$O
+List NGTEST: >>$O *>>$O
+List NGTEST:sub >>$O *>>$O
+List NGTEST:/ >>$O *>>$O
+Assign NGTEST: REMOVE >>$O *>>$O
 Echo "== scrittura" >>$O
 Echo "prima riga" >NAS:nuovo.txt
 Echo >>NAS:nuovo.txt "seconda riga"
