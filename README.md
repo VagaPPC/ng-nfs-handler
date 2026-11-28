@@ -5,7 +5,7 @@ a Linux server) as a normal AmigaDOS volume: put `nfs-handler` in `L:`, mount
 it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x, MorphOS) or
 `C:Dismount` (AmigaOS 4.1).
 
-**Status: 1.0.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS.
+**Status: 1.1.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS.
 Verified on a Vampire V4 with Roadshow, in Amiberry, on an
 AmigaOne X5000 (AmigaOS 4.1 FE, clib4) and on a Mac mini G4 (MorphOS 3.21).
 A port to AROS is planned.
