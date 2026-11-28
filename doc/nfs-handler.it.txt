@@ -1,5 +1,5 @@
-NG-nfs-handler 1.1 -- handler per filesystem NFS su AmigaOS
-===========================================================
+NG-nfs-handler 1.1.1 -- handler per filesystem NFS su AmigaOS
+=============================================================
 
 NG-nfs-handler monta le condivisioni NFS di un server Linux (o di qualsiasi
 server NFSv3) come un normale volume AmigaDOS. È un handler DOS da mettere
