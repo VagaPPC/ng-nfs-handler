@@ -65,6 +65,10 @@ void plat_disk_event(BOOL inserted);
 struct DosList;
 BOOL plat_volume_add(struct DosList *vol);
 void plat_volume_remove(struct DosList *vol);
+#ifdef __amigaos4__
+/* OS4: rinomina il volume (tooltype VOLUME letto dopo averlo creato) */
+BOOL plat_volume_rename(struct DosList *vol, const char *name);
+#endif
 
 /* Lock pubblici dell'handler (struct NLock, con la FileLock in testa).
  * OS4: allocati con AllocDosObject(DOS_LOCK), condizione perche' il

@@ -216,11 +216,17 @@ static LONG   opt_wsize = 16384, opt_umask = 022, opt_par = 4, opt_notifypoll = 
 /* Log (solo se LOG= e' impostato)                                          */
 /* ------------------------------------------------------------------------ */
 
+/* File di log aperto una volta sola (alla prima riga) e chiuso all'uscita.
+ * Prima si riapriva per nome a ogni riga: un Open("RAM:...") deve cercare
+ * RAM: nella DosList, e mentre Assign X: REMOVE tiene la DosList e aspetta
+ * la risposta al FREE_LOCK del lock dell'assign l'handler restava fermo
+ * nell'Open: sistema bloccato (OS3, OS4 e MorphOS, sempre con LOG=). */
+static BPTR log_fh;
+
 static void plog(const char *f, ...)
 {
     char line[512];
     struct DateStamp ds;
-    BPTR fh;
     va_list ap;
     int n;
     LONG secs;
@@ -237,11 +243,17 @@ static void plog(const char *f, ...)
     if (n > (int)sizeof(line) - 2) n = sizeof(line) - 2;
     line[n++] = '\n';
 
-    fh = Open((STRPTR)opt_log, MODE_READWRITE);
-    if (!fh) return;
-    LOG_SEEK_END(fh);
-    Write(fh, line, n);
-    Close(fh);
+    if (!log_fh) {
+        log_fh = Open((STRPTR)opt_log, MODE_READWRITE);
+        if (!log_fh) return;
+        LOG_SEEK_END(log_fh);
+    }
+    Write(log_fh, line, n);
+}
+
+static void plog_close(void)
+{
+    if (log_fh) { Close(log_fh); log_fh = 0; }
 }
 
 static void assert_hook(const char *file, int line, const char *expr)
@@ -430,8 +442,13 @@ static char *resolve_path(struct NLock *base, const char *name, LONG *errp)
     int   len;
 
     strcpy(buf, base ? base->path : "/");
+    /* "DEV:resto": il DOS ha gia' risolto la parte prima dei due punti nel
+     * lock base (nessun lock per device o volume = radice, il lock della
+     * cartella per un assign): si toglie il prefisso e si parte dal lock.
+     * Prima si ripartiva sempre dalla radice, e con Assign X: NFS0:dir
+     * "List X:" mostrava la radice del volume. */
     p = strchr(name, ':');
-    if (p) { strcpy(buf, "/"); name = p + 1; }
+    if (p) name = p + 1;
 
     p = name;
     while (*p) {
@@ -667,6 +684,18 @@ static void fill_fib_stat(struct FileInfoBlock *fib, const char *path,
              (uint32_t)st->nfs_gid, st->nfs_ino, root);
 }
 
+/* Tipo del volume: un filesystem di rete, non un disco DOS classico (con
+ * ID_DOS_DISK, MorphOS lo mostrava come "OFS"). Il Workbench tratta come
+ * disco valido ogni tipo che non sia uno di quelli speciali (ID_NO_DISK_PRESENT,
+ * ID_UNREADABLE_DISK, ID_NOT_REALLY_DOS, ID_KICKSTART_DISK). */
+#if defined(__amigaos4__) || defined(__MORPHOS__)
+#define ID_NFS_DISK 0x4E465300UL        /* 'N','F','S',0 */
+#else
+/* OS3: Info di AmigaOS 3.x mostra "Unreadable disk" per i tipi che non
+ * conosce: si resta ID_DOS_DISK */
+#define ID_NFS_DISK ID_DOS_DISK
+#endif
+
 static void fill_info(struct InfoData *id, const struct nfs_statvfs_64 *sv)
 {
     uint64_t total = 0, used = 0;
@@ -685,7 +714,7 @@ static void fill_info(struct InfoData *id, const struct nfs_statvfs_64 *sv)
     /* Info (e altri) dividono per id_NumBlocks: mai 0 (guru 80000005) */
     if (id->id_NumBlocks <= 0) { id->id_NumBlocks = 1; id->id_NumBlocksUsed = 1; }
     id->id_BytesPerBlock = bpb;
-    id->id_DiskType      = ID_DOS_DISK;
+    id->id_DiskType      = ID_NFS_DISK;
     id->id_VolumeNode    = MKBADDR(volnode);
     id->id_InUse         = (numlocks || numfiles) ? DOSTRUE : DOSFALSE;
 }
@@ -2692,7 +2721,7 @@ static BOOL add_volume(void)
     if (!volnode) return FALSE;
     volnode->dol_Task = pktport;
     DateStamp(&volnode->dol_misc.dol_volume.dol_VolumeDate);
-    volnode->dol_misc.dol_volume.dol_DiskType = ID_DOS_DISK;
+    volnode->dol_misc.dol_volume.dol_DiskType = ID_NFS_DISK;
     if (!plat_volume_add(volnode)) {
         FreeDosEntry(volnode);
         volnode = NULL;
@@ -2995,6 +3024,9 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
             for (i = 0; i < OPT_COUNT; i++) if (off[i]) a[i] = 0;
     }
 
+    /* puo' essere chiamata due volte (OS4: prima senza icona, vedi
+     * handler_main): le copie precedenti si liberano */
+    free(opt_server); free(opt_export); free(opt_volume); free(opt_log);
     opt_server = dupstr((char *)a[0]);
     opt_export = dupstr((char *)a[1]);
     opt_volume = dupstr(a[2] ? (char *)a[2] : devname);
@@ -3118,6 +3150,8 @@ void handler_main(const struct HandlerStartup *hs)
     timereq_t *treq = NULL;
     BOOL  timer_ok = FALSE, timer_pending = FALSE, running = TRUE;
     BOOL  startup_failed = FALSE;
+    BOOL  early_volume = FALSE, renamed = FALSE, rename_failed = FALSE;
+    static char early_name[64];
     ULONG spins = 0;
     char *c;
 
@@ -3144,21 +3178,41 @@ void handler_main(const struct HandlerStartup *hs)
     for (c = devname; *c; c++) if (*c == ':') *c = 0;
     if (!devname[0] && devnode) bstr2c(devnode->dn_Name, devname, sizeof(devname));
 
-    /* OS4: tooltype dell'icona prima di creare il volume (il nome puo' venire
-     * da li'); la piattaforma ha gia' risposto al pacchetto di avvio. OS3:
-     * niente icona (vedi find_icon_tooltypes), si risponde a Mount solo dopo
-     * aver letto le opzioni, cosi' Mount segnala una Startup sbagliata. */
+    /* OS4: la piattaforma ha gia' risposto al pacchetto di avvio, quindi
+     * chi ha fatto Mount puo' gia' usare il volume. Se la Startup basta, il
+     * volume si crea subito con quelle opzioni; poi si legge l'icona e, se
+     * VOLUME= cambia il nome, il volume si rinomina. Altrimenti (SERVER o
+     * EXPORT solo nell'icona) si crea dopo, come prima.
+     * OS3/MorphOS: niente icona (vedi find_icon_tooltypes), si risponde a
+     * Mount solo dopo aver letto le opzioni, cosi' Mount segnala una
+     * Startup sbagliata. */
     {
         static char tts[512];
         if (mini_init() || !devnode || (!pktport && !(pktport = CreateMsgPort())))
             startup_failed = TRUE;
         else {
 #ifdef __amigaos4__
+            if (parse_startup((LONG)devnode->dn_Startup, NULL) && add_volume()) {
+                early_volume = TRUE;
+                plat_disk_event(TRUE);
+                strncpy(early_name, opt_volume, sizeof(early_name) - 1);
+            }
             if (devname[0]) icon_path = find_icon_tooltypes(devname, tts, sizeof(tts));
 #endif
             if (!parse_startup((LONG)devnode->dn_Startup, tts)) startup_failed = TRUE;
+#ifdef __amigaos4__
+            else if (early_volume && strcmp(early_name, opt_volume)) {
+                if (plat_volume_rename(volnode, opt_volume)) renamed = TRUE;
+                else {                  /* resta il nome della Startup */
+                    free(opt_volume);
+                    opt_volume = dupstr(early_name);
+                    rename_failed = TRUE;
+                }
+            }
+#endif
         }
     }
+    if (startup_failed && volnode) rem_volume();
     if (startup_failed) {
         if (pkt) {
             if (pktport) DeleteMsgPort(pktport);
@@ -3186,16 +3240,17 @@ void handler_main(const struct HandlerStartup *hs)
     /* Il volume va creato SUBITO, prima di ogni altro I/O DOS (log,
      * locale): chi ha fatto Mount puo' usare "NAS:" appena Mount torna, e
      * se il volume non c'e' ottiene il requester "inserire il volume". Su
-     * OS4 prima di qui c'e' la lettura dell'icona (vedi sopra), che non si
-     * puo' spostare: VOLUME= puo' venire da li'. */
+     * OS4 di solito c'e' gia' (vedi sopra). */
     {
-        BOOL vol_ok = add_volume();
-        if (vol_ok) plat_disk_event(TRUE);
+        BOOL vol_ok = early_volume || add_volume();
+        if (vol_ok && !early_volume) plat_disk_event(TRUE);
         gmt_offset_secs = plat_gmt_offset();
         plog("==== %s avviato ====", HANDLER_VERSION);
         plog("   device=%s volume=%s server=%s export=%s uid=%ld gid=%ld rsize=%ld",
              devname, opt_volume, opt_server, opt_export, opt_uid, opt_gid, opt_rsize);
         if (!vol_ok) plog("!! impossibile creare il volume %s", opt_volume);
+        if (renamed) plog("   volume %s rinominato %s (tooltype VOLUME)", early_name, opt_volume);
+        if (rename_failed) plog("!! impossibile rinominare il volume %s (tooltype VOLUME)", early_name);
         plog("   timeout=%ld case=%s charset=%s sync=%s readonly=%s notifypoll=%ld par=%ld umask=%03lo",
              opt_timeout, opt_case_sensitive ? "SENSITIVE" : "INSENSITIVE",
              opt_raw_charset ? "RAW" : "LATIN1", opt_sync ? "YES" : "NO",
@@ -3379,6 +3434,7 @@ void handler_main(const struct HandlerStartup *hs)
     rem_volume();
     plog("==== uscita (%s) ====", !die_pkt ? "orfano" :
          die_pkt->dp_Type == ACTION_DIE ? "ACTION_DIE" : "ACTION_SHUTDOWN");
+    plog_close();                    /* prima di Forbid: Close puo' aspettare */
 
     Forbid();
     plat_detach(devnode, pktport, die_pkt);
