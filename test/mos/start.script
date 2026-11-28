@@ -1,0 +1,24 @@
+; Prima prova MorphOS: l'handler parte, crea il volume, si smonta.
+; Server inesistente: nessun accesso al volume (comparirebbe il requester).
+; Smontaggio con NFSDismount (binario OS3, gira in emulazione: ACTION_DIE).
+; Richiede Assign NGNFS:
+; Risultati: NGNFS:build/mos-start-out.txt e NGNFS:build/mos-mt1.log
+FailAt 21
+Set O NGNFS:build/mos-start-out.txt
+Delete NGNFS:build/mos-mt1.log QUIET >NIL: *>NIL:
+Echo "== versioni" >$O
+Version >>$O *>>$O
+Version NGNFS:build/mos/nfs-handler >>$O *>>$O
+Echo "== mount MT1" >>$O
+Mount NGNFS:test/mos/MT1 >>$O *>>$O
+Echo "rc=$RC" >>$O
+Wait 3
+Echo "== volumi" >>$O
+Assign VOLS >>$O *>>$O
+Echo "== smontaggio" >>$O
+NGNFS:build/os3/NFSDismount MT1: >>$O *>>$O
+Echo "rc=$RC" >>$O
+Wait 2
+Echo "== volumi dopo" >>$O
+Assign VOLS >>$O *>>$O
+Echo "== FINE" >>$O

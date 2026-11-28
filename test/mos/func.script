@@ -1,0 +1,49 @@
+; Test funzionale MorphOS (Mac mini G4): come test/real/func.script con
+; l'handler PPC nativo. Richiede Assign NGNFS: e test/mos/local/NFS0
+; (parametri della rete locale, fuori da git).
+; Risultati: NGNFS:build/mos-func-out.txt e NGNFS:build/mos-func.log
+FailAt 21
+Set O NGNFS:build/mos-func-out.txt
+Delete RAM:mos-nfs-handler.log RAM:rt ALL QUIET >NIL:
+MakeDir RAM:rt
+Echo "== versioni" >$O
+Version >>$O
+Version bsdsocket.library >>$O
+; parametri della rete locale in test/real/local/ (non nel repository)
+If EXISTS NGNFS:test/mos/local/NFS0
+  Mount NGNFS:test/mos/local/NFS0 >>$O
+Else
+  Echo "manca test/mos/local/NFS0" >>$O
+EndIf
+Wait 2
+Echo "== lettura" >>$O
+Info NAS: >>$O
+List NAS: >>$O
+Type NAS:readme.txt >>$O
+Type "NAS:àCCENTATO É.TXT" >>$O
+List NAS:DIR1/SUB >>$O
+List NAS:link_a_dir1/ >>$O
+Copy NAS:dir1/sub/file.bin RAM:rt/ >>$O
+Echo "rc=$RC" >>$O
+Copy RAM:rt/file.bin NGNFS:build/mos-copy.bin >>$O
+Echo "== scrittura" >>$O
+Echo "prima riga" >NAS:nuovo.txt
+Echo >>NAS:nuovo.txt "seconda riga"
+Type NAS:nuovo.txt >>$O
+Copy RAM:rt/file.bin NAS:copia.bin >>$O
+Echo "rc=$RC" >>$O
+MakeDir NAS:NuovaDir >>$O
+Rename NAS:nuovo.txt NAS:NuovaDir/rinominato.txt >>$O
+Rename NAS:copia.bin NAS:COPIA.BIN >>$O
+Protect NAS:NuovaDir/rinominato.txt w SUB >>$O
+List NAS:NuovaDir >>$O
+List NAS:#?.BIN >>$O
+; FORCE: il Delete di MorphOS rispetta il bit d (tolto da Protect w SUB)
+Delete NAS:NuovaDir ALL FORCE QUIET >>$O
+Delete NAS:COPIA.BIN QUIET >>$O
+Echo "rc=$RC" >>$O
+Echo "== dismount" >>$O
+NGNFS:build/os3/NFSDismount NFS0: >>$O
+Copy RAM:mos-nfs-handler.log NGNFS:build/mos-func.log QUIET
+Delete RAM:rt ALL QUIET >NIL:
+Echo "== FINE" >>$O

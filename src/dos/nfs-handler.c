@@ -39,6 +39,10 @@
 #include <proto/dos.h>
 #include <stdarg.h>
 #include <stdint.h>
+#ifdef __MORPHOS__
+long strtol(const char *s, char **end, int base);   /* minilibc; stdlib.h
+                                   di libnix dichiara anche devname() */
+#endif
 #include <errno.h>
 #include <nfsc/libnfs.h>
 #include <nfsc/libnfs-raw.h>

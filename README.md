@@ -1,13 +1,14 @@
 # NG-nfs-handler
 
-NFSv3 client filesystem handler for AmigaOS. It mounts NFS exports (e.g. from
+NFSv3 client filesystem handler for AmigaOS and MorphOS. It mounts NFS exports (e.g. from
 a Linux server) as a normal AmigaDOS volume: put `nfs-handler` in `L:`, mount
-it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x) or
+it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x, MorphOS) or
 `C:Dismount` (AmigaOS 4.1).
 
-**Status: 1.0.** Works on AmigaOS 3.x (68020+) and AmigaOS 4.1. Verified on a
-Vampire V4 with Roadshow, in Amiberry and on an AmigaOne X5000 (AmigaOS 4.1 FE,
-clib4). Ports to MorphOS and AROS are planned.
+**Status: 1.0.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS
+(32-bit file sizes for now). Verified on a Vampire V4 with Roadshow, in Amiberry, on an
+AmigaOne X5000 (AmigaOS 4.1 FE, clib4) and on a Mac mini G4 (MorphOS 3.21).
+A port to AROS is planned.
 
 ## Features
 
@@ -22,8 +23,8 @@ clib4). Ports to MorphOS and AROS are planned.
   or locks still open), self-termination after `Assign ... DISMOUNT`
 - AmigaOS 4.1: 64-bit packets and ExamineData (files larger than 4 GB),
   options also as tooltypes in the icon of the mountlist
-- OS3: no startup code and no libnix inside the handler (own mini libc on an
-  exec memory pool); OS4: clib4
+- OS3 and MorphOS: no startup code and no libnix inside the handler (own mini
+  libc on an exec memory pool); OS4: clib4
 
 User documentation: [doc/nfs-handler.txt](doc/nfs-handler.txt) (English),
 [doc/nfs-handler.it.txt](doc/nfs-handler.it.txt) (Italiano).
@@ -33,23 +34,26 @@ User documentation: [doc/nfs-handler.txt](doc/nfs-handler.txt) (English),
 Cross-compiled on Linux. AmigaOS 3.x: [bebbo's amiga-gcc](https://github.com/bebbo/amiga-gcc)
 (m68k-amigaos-gcc 6.5), set `M68K_PREFIX` if it is not in the default location.
 AmigaOS 4.1: adtools ppc-amigaos-gcc with the clib4 SDK, set `OS4_SDK` if needed.
+MorphOS: ppc-morphos-gcc built from [AmigaPorts](https://github.com/AmigaPorts/ppc-morphos-gcc)
+with the official SDK, set `MOS_PREFIX` if it is not in `/opt/ppc-morphos`.
 
     make                       # build/os3/: nfs-handler, NFSDismount, nfsls, NotifyTest
     make PLATFORM=os4 handler  # build/os4/nfs-handler
-    make dist                  # build/NG-nfs-handler.lha: OS3 + OS4 binaries, docs, sources
+    make PLATFORM=mos handler  # build/mos/nfs-handler
+    make dist                  # build/NG-nfs-handler.lha: OS3, OS4, MorphOS binaries, docs, sources
 
 ## Layout
 
 | Path | Content |
 |------|---------|
 | `src/dos/` | the handler: DOS packet loop, locks, files, notify, reconnection |
-| `src/platform/` | per-system layer: startup, libc, timer, DosList (`os3/`, `os4/`) |
+| `src/platform/` | per-system layer: startup, libc, timer, DosList (`os3/`, `os4/`, `mos/`) |
 | `src/net/` | `config.h` and `aros_compat.h`: libnfs on bsdsocket.library (poll, getaddrinfo, fcntl, readv/writev) |
 | `src/libc/` | minimal libc used by the handler |
 | `libnfs/` | libnfs 8.1.0, unmodified (see `libnfs/VENDOR.txt`) |
 | `tools/` | `NFSDismount`, `nfsls`, `NotifyTest`, `pktlog-handler` (packet logger used to study DOS behaviour) |
 | `test/` | AmigaDOS test scripts and mountlists |
-| `dist/` | release files: Aminet readme, `OS3/` and `OS4/` example mountlists with icons |
+| `dist/` | release files: Aminet readme, `OS3/`, `OS4/` and `MOS/` example mountlists with icons |
 
 ## License
 

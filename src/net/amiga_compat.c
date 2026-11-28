@@ -14,11 +14,17 @@
 #include <exec/types.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#ifdef __MORPHOS__
+#include <amitcp/socketbasetags.h>
+#else
 #include <libraries/bsdsocket.h>
+#endif
 #include <utility/tagitem.h>
 
 struct Library *SocketBase = NULL;
-int h_errno = 0;
+#ifndef __MORPHOS__
+int h_errno = 0;                  /* MorphOS: macro, vedi minilibc.c */
+#endif
 
 /* ------------------------------------------------------------------ init */
 
