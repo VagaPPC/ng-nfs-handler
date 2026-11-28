@@ -1,0 +1,28 @@
+; File oltre i 2/4 GB su MorphOS (pacchetti a 64 bit: SEEK64,
+; SET_FILE_SIZE64, EXAMINE_OBJECT64/NEXT64/FH64). Richiede Assign NGNFS: e
+; test/mos/local/NFS0. Serve NAS:big/grande.bin (5 GB sparso con marcatori,
+; lo stesso della prova OS4).
+; Risultati: NGNFS:build/mos-big-out.txt e NGNFS:build/mos-big.log
+FailAt 21
+Set O NGNFS:build/mos-big-out.txt
+Delete RAM:mos-nfs-handler.log QUIET >NIL: *>NIL:
+Echo "== versioni" >$O
+Version NGNFS:build/mos/nfs-handler >>$O *>>$O
+Version NGNFS:build/mos/bigtest >>$O *>>$O
+Echo "== mount" >>$O
+Mount NGNFS:test/mos/local/NFS0 >>$O *>>$O
+Wait 2
+Echo "== bigtest" >>$O
+NGNFS:build/mos/bigtest NAS:big/grande.bin WFILE=NAS:big/tregiga.bin >>$O *>>$O
+Echo "rc=$RC" >>$O
+Echo "== List NAS:big (deve mostrare 5368709123)" >>$O
+List NAS:big >>$O *>>$O
+Echo "== List NAS: (piccoli file come prima)" >>$O
+List NAS: >>$O *>>$O
+Echo "== Info" >>$O
+Info NFS0: >>$O *>>$O
+Echo "== smontaggio" >>$O
+NGNFS:build/os3/NFSDismount NFS0: >>$O *>>$O
+Echo "rc=$RC" >>$O
+Copy RAM:mos-nfs-handler.log NGNFS:build/mos-big.log QUIET >NIL: *>NIL:
+Echo "== FINE" >>$O

@@ -16,8 +16,8 @@ in L: e montare con una mountlist standard; si smonta con NFSDismount
   - mount "lazy": la rete viene contattata al primo accesso, quindi il
     volume si può montare al boot prima che lo stack TCP/IP sia attivo
   - riconnessione automatica quando il server si riavvia
-  - AmigaOS 4.1: dimensioni a 64 bit, file oltre i 4 GB; opzioni anche
-    come tooltype nell'icona della mountlist
+  - AmigaOS 4.1 e MorphOS: dimensioni a 64 bit, file oltre i 4 GB
+  - AmigaOS 4.1: opzioni anche come tooltype nell'icona della mountlist
 
 Provato su: ROM AmigaOS 3.1 + 3.9 (Vampire V4, Roadshow 4.364), AmigaOS 3.9
 in Amiberry (emulazione bsdsocket), AmigaOS 4.1 FE (AmigaOne X5000, clib4
@@ -177,11 +177,14 @@ scritture falliscono con "protetto in scrittura".
   - Bit di protezione: R, W, E corrispondono ai bit dell'owner del modo
     Unix; D segue W. H, S, P, A e i commenti (filenote) vengono accettati e
     scartati.
-  - Le dimensioni dei file sono a 32 bit su AmigaOS 3.x e MorphOS: i file
-    oltre 2 GB appaiono da 2 GB e non si possono leggere oltre quel punto.
-    Su AmigaOS 4.1 le dimensioni sono a 64 bit (ExamineData, ExamineDir,
-    seek e SetFileSize a 64 bit): i file grandi si vedono e si leggono
-    interi.
+  - Le dimensioni dei file sono a 32 bit su AmigaOS 3.x: i file oltre 2 GB
+    appaiono da 2 GB e non si possono leggere oltre quel punto. Su AmigaOS
+    4.1 (ExamineData, ExamineDir, seek e SetFileSize a 64 bit) e su MorphOS
+    (Examine64, Seek64, SetFileSize64) le dimensioni sono a 64 bit: i file
+    grandi si vedono e si leggono interi. Su MorphOS i programmi che usano
+    le vecchie chiamate a 32 bit vedono dimensione 0 per i file oltre 2 GB
+    (come chiede l'SDK di MorphOS) e su quei file non possono spostarsi
+    oltre i 2 GB né cambiarne la dimensione.
   - Soft link: si possono creare solo con bersaglio relativo. I link sul
     server vengono seguiti in modo trasparente (un link a una directory
     appare come una directory).

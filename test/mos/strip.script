@@ -1,0 +1,26 @@
+; MorphOS, binario senza simboli come nel pacchetto (make dist): parte,
+; crea il volume, si smonta. Prima: make PLATFORM=mos handler e strip in
+; build/mos/nfs-handler-strip (vedi Makefile, regola dist).
+; Server inesistente: nessun accesso al volume (comparirebbe il requester).
+; Smontaggio con NFSDismount (binario OS3, gira in emulazione: ACTION_DIE).
+; Richiede Assign NGNFS:
+; Risultati: NGNFS:build/mos-strip-out.txt e NGNFS:build/mos-mt2.log
+FailAt 21
+Set O NGNFS:build/mos-strip-out.txt
+Delete NGNFS:build/mos-mt2.log QUIET >NIL: *>NIL:
+Echo "== versioni" >$O
+Version >>$O *>>$O
+Version NGNFS:build/mos/nfs-handler-strip >>$O *>>$O
+Echo "== mount MT2" >>$O
+Mount NGNFS:test/mos/MT2 >>$O *>>$O
+Echo "rc=$RC" >>$O
+Wait 3
+Echo "== volumi" >>$O
+Assign VOLS >>$O *>>$O
+Echo "== smontaggio" >>$O
+NGNFS:build/os3/NFSDismount MT2: >>$O *>>$O
+Echo "rc=$RC" >>$O
+Wait 2
+Echo "== volumi dopo" >>$O
+Assign VOLS >>$O *>>$O
+Echo "== FINE" >>$O

@@ -29,7 +29,7 @@ Features
   - automatic reconnection when the server restarts
   - clean unmount with NFSDismount (OS3, MorphOS) or C:Dismount (OS4); on OS4 also
     with files or locks still open
-  - OS4: 64-bit packets and ExamineData, files larger than 4 GB
+  - OS4 and MorphOS: 64-bit packets, files larger than 4 GB
   - OS4: options also as tooltypes in the icon of the mountlist
   - TIMEOUT option: Mount gives up on an unreachable server
 

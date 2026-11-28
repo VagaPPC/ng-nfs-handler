@@ -1,0 +1,8 @@
+/* Binario senza simboli (come in make dist): avvio e smontaggio con un server
+   inesistente (nessun accesso alla rete). Richiede Assign NGNFS: */
+Handler   = NGNFS:build/mos/nfs-handler-strip
+StackSize = 65536
+Priority  = 5
+GlobVec   = -1
+Activate  = 1
+Startup   = "SERVER=192.168.1.100 EXPORT=/export/amiga VOLUME=MTV2 TIMEOUT=5 LOG=NGNFS:build/mos-mt2.log"

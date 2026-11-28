@@ -15,8 +15,8 @@ MorphOS) or C:Dismount (AmigaOS 4.1).
   - lazy mount: the network is contacted on first access, so the volume can
     be mounted at boot before the TCP/IP stack is up
   - automatic reconnection when the server restarts
-  - AmigaOS 4.1: 64-bit file sizes, files larger than 4 GB; options also
-    as tooltypes in the icon of the mountlist
+  - AmigaOS 4.1 and MorphOS: 64-bit file sizes, files larger than 4 GB
+  - AmigaOS 4.1: options also as tooltypes in the icon of the mountlist
 
 Tested on: AmigaOS 3.1 ROM + 3.9 (Vampire V4, Roadshow 4.364), AmigaOS 3.9
 in Amiberry (bsdsocket emulation), AmigaOS 4.1 FE (AmigaOne X5000, clib4
@@ -172,10 +172,13 @@ with "write protected".
 
   - Protection bits: R, W, E map to the owner bits of the Unix mode; D
     follows W. H, S, P, A and file comments are accepted and discarded.
-  - File sizes are 32 bit on AmigaOS 3.x and MorphOS: files larger than 2 GB
-    are shown as 2 GB and cannot be read past that point. On AmigaOS 4.1
-    sizes are 64 bit (ExamineData, ExamineDir, 64-bit seek and SetFileSize),
-    so big files are shown and read in full.
+  - File sizes are 32 bit on AmigaOS 3.x: files larger than 2 GB are shown
+    as 2 GB and cannot be read past that point. On AmigaOS 4.1
+    (ExamineData, ExamineDir, 64-bit seek and SetFileSize) and on MorphOS
+    (Examine64, Seek64, SetFileSize64) sizes are 64 bit, so big files are
+    shown and read in full. On MorphOS, programs that use the old 32-bit
+    calls see a size of 0 for files larger than 2 GB (as the MorphOS SDK
+    requires) and cannot seek past 2 GB or change the size of such files.
   - Soft links: only relative targets can be created. Links on the server
     are followed transparently (a link to a directory looks like a
     directory).

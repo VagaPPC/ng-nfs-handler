@@ -178,11 +178,16 @@ $(BUILD)/clib4probe: tools/clib4probe/clib4probe.c | $(BUILD)
 	$(CC) -mcrt=clib4 -O2 -Wall -Wextra -Wno-unused-parameter -nostartfiles \
 	      -o $@ $< $(OS4_SDK)/clib4/lib/crtend.o
 
-# OS4: prova dei pacchetti a 64 bit (vedi tools/bigtest/)
+# OS4 e MorphOS: prova dei pacchetti a 64 bit (vedi tools/bigtest/)
 bigtest: $(BUILD)/bigtest
 
+ifeq ($(PLATFORM),mos)
+$(BUILD)/bigtest: tools/bigtest/bigtest-mos.c | $(BUILD)
+	$(CC) -O2 -noixemul -Wall -o $@ $<
+else
 $(BUILD)/bigtest: tools/bigtest/bigtest.c | $(BUILD)
 	$(CC) -O2 -Wall -o $@ $<
+endif
 
 pktlog: $(BUILD)/pktlog-handler
 nfsdismount: $(BUILD)/NFSDismount

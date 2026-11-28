@@ -5,8 +5,8 @@ a Linux server) as a normal AmigaDOS volume: put `nfs-handler` in `L:`, mount
 it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x, MorphOS) or
 `C:Dismount` (AmigaOS 4.1).
 
-**Status: 1.0.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS
-(32-bit file sizes for now). Verified on a Vampire V4 with Roadshow, in Amiberry, on an
+**Status: 1.0.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS.
+Verified on a Vampire V4 with Roadshow, in Amiberry, on an
 AmigaOne X5000 (AmigaOS 4.1 FE, clib4) and on a Mac mini G4 (MorphOS 3.21).
 A port to AROS is planned.
 
@@ -21,8 +21,8 @@ A port to AROS is planned.
 - lazy mount and automatic reconnection after a server restart
 - clean unmount (`NFSDismount` on OS3, `C:Dismount` on OS4, also with files
   or locks still open), self-termination after `Assign ... DISMOUNT`
-- AmigaOS 4.1: 64-bit packets and ExamineData (files larger than 4 GB),
-  options also as tooltypes in the icon of the mountlist
+- AmigaOS 4.1 and MorphOS: 64-bit packets (files larger than 4 GB)
+- AmigaOS 4.1: options also as tooltypes in the icon of the mountlist
 - OS3 and MorphOS: no startup code and no libnix inside the handler (own mini
   libc on an exec memory pool); OS4: clib4
 

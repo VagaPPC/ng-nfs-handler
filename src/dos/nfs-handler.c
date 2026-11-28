@@ -139,6 +139,9 @@ struct Req {
     char             *dstname;      /* RENAME: nome richiesto (ultimo componente) */
     LONG              ival;         /* argomento intero (protezione, contatori) */
     int64_t           size64;       /* SET_FILE_SIZE: nuova dimensione */
+#ifdef __MORPHOS__
+    QUAD             *out64;        /* SET_FILE_SIZE64: dove scrivere la dimensione */
+#endif
     struct DateStamp  ds;           /* SET_DATE */
     BOOL              st_valid;     /* r->st contiene gli attributi di ci_prefix */
     /* I/O parallelo */
@@ -624,9 +627,22 @@ static void fill_fib(struct FileInfoBlock *fib, const char *name_utf8,
     if (type == NF3DIR) {
         fib->fib_Size = 0;
     } else {
+#ifdef __MORPHOS__
+        /* MorphOS (dosextens.h, "64bit DOS extensions"): oltre 2^31-1
+         * fib_Size vale 0, la dimensione vera e' in fib_Size64 */
+        fib->fib_Size = size > 0x7FFFFFFFULL ? 0 : (LONG)size;
+#else
         fib->fib_Size = size > 0x7FFFFFFFULL ? 0x7FFFFFFF : (LONG)size;
+#endif
     }
     fib->fib_NumBlocks = (LONG)((size + 511) / 512);
+#ifdef __MORPHOS__
+    /* EXAMINE_*64; per gli Examine a 32 bit e' spazio riservato (azzerato
+     * sopra), scriverlo non disturba. fib_ActExtFlags resta 0: nessuna
+     * estensione facoltativa (POSIXDATE) */
+    fib->fib_Size64      = type == NF3DIR ? 0 : size;
+    fib->fib_NumBlocks64 = (size + 511) / 512;
+#endif
     unix_to_datestamp(mtime, &fib->fib_Date);
     fib->fib_OwnerUID = (UWORD)uid;
     fib->fib_OwnerGID = (UWORD)gid;
@@ -1763,11 +1779,21 @@ static void cb_truncate(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
     (void)n; (void)data;
+#ifdef __MORPHOS__
+    if (err && r->out64) { end_req(r, DOSFALSE, map_err(err)); return; }
+#endif
     if (err) { end_req(r, -1, map_err(err)); return; }
     r->file->st.nfs_size = (uint64_t)r->size64;
     r->file->modified = TRUE;
     if (r->file->pos > r->file->st.nfs_size) r->file->pos = r->file->st.nfs_size;
     r->file->dirty = TRUE;
+#ifdef __MORPHOS__
+    if (r->out64) {                 /* SET_FILE_SIZE64: DOSTRUE, *newsize */
+        *r->out64 = r->size64;
+        end_req(r, DOSTRUE, 0);
+        return;
+    }
+#endif
     /* pacchetto a 32 bit: size64 e' gia' stato limitato a 0x7FFFFFFF;
      * DosPacket64 (is64): end_req risponde -1LL */
     end_req(r, (LONG)r->size64, 0);
@@ -2167,6 +2193,9 @@ static void dispatch(struct DosPacket *pkt)
         return;
     }
 
+#ifdef __MORPHOS__
+    case ACTION_EXAMINE_OBJECT64:   /* fill_fib riempie anche fib_Size64 */
+#endif
     case ACTION_EXAMINE_OBJECT: {
         struct NLock *l = LOCK(pkt->dp_Arg1);
         struct Req *r;
@@ -2192,6 +2221,9 @@ static void dispatch(struct DosPacket *pkt)
         return;
     }
 
+#ifdef __MORPHOS__
+    case ACTION_EXAMINE_NEXT64:
+#endif
     case ACTION_EXAMINE_NEXT: {
         struct NLock *l = LOCK(pkt->dp_Arg1);
         struct Req *r;
@@ -2276,10 +2308,72 @@ static void dispatch(struct DosPacket *pkt)
             reply(pkt, -1, ERROR_SEEK_ERROR);
             return;
         }
+#ifdef __MORPHOS__
+        /* MorphOS: ACTION_SEEK fallisce se la posizione, prima o dopo,
+         * non sta in 31 bit (per quello c'e' ACTION_SEEK64) */
+        if (old > 0x7FFFFFFF || newpos > 0x7FFFFFFF) {
+            reply(pkt, -1, ERROR_SEEK_ERROR);
+            return;
+        }
+#endif
         f->pos = newpos;
         reply(pkt, old > 0x7FFFFFFF ? 0x7FFFFFFF : (LONG)old, 0);
         return;
     }
+
+#ifdef __MORPHOS__
+    /* --- MorphOS: pacchetti a 64 bit (dosextens.h, V51) --- */
+    case ACTION_SEEK64: {
+        /* Arg2 QUAD *posizione, Arg3 modo, Arg4 QUAD *vecchia posizione */
+        struct NFile *f = (struct NFile *)pkt->dp_Arg1;
+        QUAD *pos = (QUAD *)pkt->dp_Arg2, *oldpos = (QUAD *)pkt->dp_Arg4;
+        int64_t newpos, old;
+        if (!f || !pos) { reply(pkt, DOSFALSE, ERROR_SEEK_ERROR); return; }
+        old = f->pos;
+        switch (pkt->dp_Arg3) {
+        case OFFSET_BEGINNING: newpos = *pos; break;
+        case OFFSET_CURRENT:   newpos = old + *pos; break;
+        case OFFSET_END:       newpos = (int64_t)f->st.nfs_size + *pos; break;
+        default: reply(pkt, DOSFALSE, ERROR_SEEK_ERROR); return;
+        }
+        if (newpos < 0 || newpos > (int64_t)f->st.nfs_size) {
+            reply(pkt, DOSFALSE, ERROR_SEEK_ERROR);
+            return;
+        }
+        f->pos = newpos;
+        if (oldpos) *oldpos = old;
+        reply(pkt, DOSTRUE, 0);
+        return;
+    }
+
+    case ACTION_SET_FILE_SIZE64: {
+        /* Arg2 QUAD *posizione, Arg3 modo, Arg4 QUAD *nuova dimensione */
+        struct NFile *f = (struct NFile *)pkt->dp_Arg1;
+        QUAD *pos = (QUAD *)pkt->dp_Arg2;
+        struct Req *r;
+        int64_t ns;
+        if (!f || !pos) { reply(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE); return; }
+        if (opt_readonly) { reply(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED); return; }
+        switch (pkt->dp_Arg3) {
+        case OFFSET_BEGINNING: ns = *pos; break;
+        case OFFSET_CURRENT:   ns = (int64_t)f->pos + *pos; break;
+        case OFFSET_END:       ns = (int64_t)f->st.nfs_size + *pos; break;
+        default: reply(pkt, DOSFALSE, ERROR_SEEK_ERROR); return;
+        }
+        if (ns < 0) { reply(pkt, DOSFALSE, ERROR_SEEK_ERROR); return; }
+        if (!need_mount(pkt)) return;
+        if (!ensure_open(pkt, f)) return;
+        r = new_req(pkt);
+        if (!r) return;
+        r->file  = f;
+        r->size64 = ns;
+        r->out64 = (QUAD *)pkt->dp_Arg4;
+        if (!r->out64) { static QUAD dummy; r->out64 = &dummy; }
+        if (nfs_ftruncate_async(nfs, f->fh, (uint64_t)ns, cb_truncate, r))
+            end_req(r, DOSFALSE, ERROR_NO_DISK);
+        return;
+    }
+#endif
 
     case ACTION_END: {
         struct NFile *f = (struct NFile *)pkt->dp_Arg1;
@@ -2300,6 +2394,9 @@ static void dispatch(struct DosPacket *pkt)
         return;
     }
 
+#ifdef __MORPHOS__
+    case ACTION_EXAMINE_FH64:
+#endif
     case ACTION_EXAMINE_FH: {
         struct NFile *f = (struct NFile *)pkt->dp_Arg1;
         if (!f) { reply(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE); return; }
@@ -2366,6 +2463,11 @@ static void dispatch(struct DosPacket *pkt)
         default: reply(pkt, -1, ERROR_SEEK_ERROR); return;
         }
         if (ns < 0 || ns > 0x7FFFFFFF) { reply(pkt, -1, ERROR_SEEK_ERROR); return; }
+#ifdef __MORPHOS__
+        /* MorphOS: sui file oltre 2^31-1 solo SET_FILE_SIZE64 (le vecchie
+         * applicazioni perderebbero dati) */
+        if (f->st.nfs_size > 0x7FFFFFFFULL) { reply(pkt, -1, ERROR_OBJECT_TOO_LARGE); return; }
+#endif
         if (!need_mount(pkt)) return;
         if (!ensure_open(pkt, f)) return;
         r = new_req(pkt);
