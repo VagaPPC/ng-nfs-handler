@@ -34,6 +34,7 @@ Vampire V4.
     Genesis, or the bsdsocket emulation of UAE/Amiberry)
   - an NFS server with NFSv3 over TCP enabled (Linux nfs-kernel-server
     does this by default)
+  - for NFSPrefs only: MUI 3.8 or later (Zune on AROS)
 
 
 2. Installation
@@ -48,8 +49,9 @@ archive (Installer, always run at Expert level). It asks for the language, for t
 accept it) and for the system (detected, you can change it), then copies
 the handler to L: and NFSDismount to C: (AmigaOS 4.1: no NFSDismount).
 Optional steps, each of them can be skipped: the test tools (AmigaOS 3.x
-and AROS 68k), the example mountlist as SYS:Storage/DOSDrivers/NFS0 (with
-icon) and this documentation (AmigaGuide and text, English, Italian or
+and AROS 68k), NFSPrefs with its icon in SYS:Prefs or another drawer (it
+tells you if MUI is missing), the example mountlist as
+SYS:Storage/DOSDrivers/NFS0 (with icon) and this documentation (AmigaGuide and text, English, Italian or
 both) in SYS:Docs, SYS:Documentation or another drawer.
 
 To install by hand, on AmigaOS 3.x and AROS 68k:
@@ -70,7 +72,8 @@ emulation):
 Then copy the example mountlist OS3/Storage/DOSDrivers/NFS0 (or the OS4/
 or MOS/ one), with its icon, to
 DEVS:DOSDrivers/ (to mount at boot) or to SYS:Storage/DOSDrivers/ (to mount
-by hand), and edit the Startup line (see section 4).
+by hand), and edit the Startup line (see section 5),
+or use NFSPrefs (section 3).
 
 Mount and use it:
 
@@ -96,7 +99,40 @@ refused ("object in use") only while NFS requests are running or written
 data has not been committed yet: wait a moment and try again.
 
 
-3. Example mountlist
+3. NFSPrefs
+-----------
+
+NFSPrefs, in the main drawer of the archive, creates, mounts and unmounts
+NFS volumes without editing mountlists by hand. It is one 68k program for
+all systems (AmigaOS 3.x, AmigaOS 4.1, MorphOS, AROS 68k / ApolloOS) and
+needs MUI 3.8 or later (Zune on AROS). AmigaOS 3.x does not include MUI:
+MUI 5 is free on Aminet (util/libs/MUI). Copy NFSPrefs with its icon
+wherever you like, for example to SYS:Prefs.
+
+The list at the top shows the NFS mountlists in DEVS:DOSDrivers (mounted
+at boot) and in SYS:Storage/DOSDrivers, and the NFS devices mounted
+without a file; "*" marks the mounted ones. Click one to edit it, or
+press New for a new volume.
+
+  Volume page    Device, Server, Export, Volume, Read only, Mount at boot.
+                 The button next to Server looks for NFS servers on the
+                 local network (it takes 5 seconds); the one next to
+                 Export lists the exports of the server.
+  Advanced page  the other options of section 5 (UID, GID, TIMEOUT...),
+                 filled in with their default values. A new volume gets
+                 UID=1000 GID=1000.
+
+  Save      writes the mountlist to DEVS:DOSDrivers if "Mount at boot" is
+            on, otherwise to SYS:Storage/DOSDrivers; a new one gets an icon
+  Mount     mounts the volume as shown in the form, even without saving it
+  Unmount   runs NFSDismount (AmigaOS 4.1: C:Dismount)
+  Delete    deletes the mountlist and its icon
+
+The options are always written in the Startup string, never as tooltypes.
+"NFSPrefs DEBUG <file>" from the Shell writes a diagnostic log.
+
+
+4. Example mountlist
 --------------------
 
   Handler   = L:nfs-handler
@@ -112,7 +148,7 @@ than the shell that mounts it. On AmigaOS 4.1 and MorphOS use
 StackSize = 65536 (the OS4/ and MOS/ example mountlists already do).
 
 
-4. Startup options
+5. Startup options
 ------------------
 
   SERVER=host        NFS server name or IP address (required). Use the IP
@@ -158,7 +194,7 @@ Startup string can even be left out if the icon has everything. On AmigaOS
 handler starts crashed the system, so put the options in the Startup string.
 
 
-5. Server setup (Linux)
+6. Server setup (Linux)
 -----------------------
 
 /etc/exports example:
@@ -181,7 +217,7 @@ Make sure the export directory belongs to the anonuid user, or writes fail
 with "write protected".
 
 
-6. Behaviour and limits
+7. Behaviour and limits
 -----------------------
 
   - Protection bits: R, W, E map to the owner bits of the Unix mode; D
@@ -213,7 +249,7 @@ with "write protected".
     requester.
 
 
-7. Troubleshooting
+8. Troubleshooting
 ------------------
 
   - Mount fails / "No disk present": check the network (ping the server),
@@ -232,7 +268,7 @@ with "write protected".
     reproduce, and send the log.
 
 
-8. Included tools
+9. Included tools
 -----------------
 
 AmigaOS 3.x (in OS3/; NFSDismount also in MOS/, for MorphOS; on AmigaOS
@@ -243,8 +279,13 @@ AmigaOS 3.x (in OS3/; NFSDismount also in MOS/, for MorphOS; on AmigaOS
                   standalone NFS test client (lists a directory)
   Tools/NotifyTest PATH/A,SECS/N,INITIAL/S  prints DOS notifications
 
+All systems (in the main drawer):
 
-9. License
+  NFSPrefs        [DEBUG [file]]  creates, mounts and unmounts NFS volumes
+                  (section 3)
+
+
+10. License
 ----------
 
 NG-nfs-handler is free software, distributed under the GNU Lesser General

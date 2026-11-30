@@ -20,15 +20,17 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <exec/types.h>
+#include <exec/memory.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <nfsc/libnfs.h>
 
 static const char verstag[] __attribute__((used)) =
-    "$VER: nfsls 1.1 (28.11.2026)";
+    "$VER: nfsls 1.2 (30.11.2026)";
 
-/* libnix: stack minimo del processo */
-unsigned long __stack = 65536;
+/* stack per libnfs: StackSwap() di exec in main(), non swapstack.o di
+ * libnix (sposta lo stack a mano: sotto MorphOS blocchi casuali) */
+#define STACK_WANT 65536
 
 static const char *type_char(uint32_t mode)
 {
@@ -79,7 +81,29 @@ static int write_test(struct nfs_context *nfs, const char *dir)
     return 1;
 }
 
+static int __attribute__((noinline)) real_main(void);
+
+/* tra le due StackSwap() solo variabili statiche, e real_main() senza
+ * argomenti: niente messo sul nuovo stack e tolto dal vecchio */
 int main(void)
+{
+    static struct StackSwapStruct sss;
+    static int s_rc;
+    static APTR mem;
+
+    if (!(mem = AllocMem(STACK_WANT, MEMF_ANY)))
+        return real_main();
+    sss.stk_Lower = mem;
+    sss.stk_Upper = (ULONG)mem + STACK_WANT;
+    sss.stk_Pointer = (APTR)sss.stk_Upper;
+    StackSwap(&sss);
+    s_rc = real_main();
+    StackSwap(&sss);
+    FreeMem(mem, STACK_WANT);
+    return s_rc;
+}
+
+static int real_main(void)
 {
     LONG args[6] = { 0, 0, 0, 0, 0, 0 };
     struct RDArgs *rda;

@@ -9,6 +9,7 @@ Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
               OS4: clib4.library 2.5 or newer (OS4Depot)
               MorphOS: MorphOS 3.x
               AROS 68k / ApolloOS: as OS3
+              NFSPrefs: MUI 3.8 or newer (Zune on AROS)
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
 normal AmigaDOS volume. It is a DOS handler: put it in L:, mount it with a
@@ -21,6 +22,12 @@ systems, take the files from OS3/ (also for AROS 68k / ApolloOS), OS4/
 or MOS/. Each
 contains L/nfs-handler and an example mountlist with icon in
 Storage/DOSDrivers/.
+
+NFSPrefs, in the main drawer, creates, mounts and unmounts NFS volumes
+from a MUI window: it finds the NFS servers on the local network, lists
+the exports of a server and writes the mountlist for you. One 68k
+program for all systems; it needs MUI 3.8 or newer (MUI 5 is free on
+Aminet, AROS has Zune).
 
 Known problem with the Installer: the system is chosen from a list of
 four entries, and the Installer of the 68k systems (AmigaOS 3.x, AROS 68k)
@@ -44,6 +51,8 @@ Features
   - OS4 and MorphOS: 64-bit packets, files larger than 4 GB
   - OS4: options also as tooltypes in the icon of the mountlist
   - TIMEOUT option: Mount gives up on an unreachable server
+  - NFSPrefs: MUI tool to create, mount and unmount volumes, with server
+    search and export list
 
 Tested on a Vampire V4 (Roadshow 4.364), in Amiberry, on an AmigaOne
 X5000 (AmigaOS 4.1 FE, clib4 2.5), on a Mac mini G4 (MorphOS 3.21) and
