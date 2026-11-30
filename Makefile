@@ -169,15 +169,24 @@ $(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/l
 endif
 
 # NFSPrefs: un solo binario 68k anche per OS4, MorphOS e AROS 68k (GadTools)
-nfsprefs: $(BUILD)/NFSPrefs
+nfsprefs: $(BUILD)/NFSPrefs $(BUILD)/NFSPrefs.info
+# icona in stile Prefs di OS3, generata da tools/nfsprefs_icon.py
+$(BUILD)/NFSPrefs.info: src/prefs/NFSPrefs.info | $(BUILD)
+	cp $< $@
 
 # l'icona predefinita delle mountlist (src/prefs/mountlist.info) e' nel binario
 $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
 	@mkdir -p $(dir $@)
 	cd src/prefs && xxd -i mountlist.info > $(CURDIR)/$@
 
-$(BUILD)/NFSPrefs: src/prefs/nfsprefs.c $(BUILD)/obj/mountlist_icon.h | $(BUILD)
-	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj $(TOOL_LDFLAGS) -o $@ $<
+# elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
+$(BUILD)/NFSPrefs: src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
+                   src/prefs/mui_stubs.c \
+                   $(BUILD)/obj/mountlist_icon.h \
+                   $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj $(TOOL_LDFLAGS) -s -o $@ \
+	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c \
+	      $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a
 
 nfsls: $(BUILD)/nfsls
 
