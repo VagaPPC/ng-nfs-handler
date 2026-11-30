@@ -1,4 +1,4 @@
-; $VER: Install-NG-nfs-handler 1.1.2 (28.11.2026)
+; $VER: Install-NG-nfs-handler 1.1.2 (30.11.2026)
 ;
 ; Script per Installer: AmigaOS 3.x, AmigaOS 4.1, MorphOS, AROS 68k.
 ; Livello utente sempre Expert, qualunque livello scelga l'utente: in
@@ -10,8 +10,10 @@
 ;   4. sistema, in un'unica lista (riconosciuto e proposto)
 ;   5. nfs-handler in L:, NFSDismount in C: (non su OS4)
 ;   6. strumenti di prova in C: (facoltativi, AmigaOS 3.x e AROS 68k)
-;   7. mountlist di esempio in SYS:Storage/DOSDrivers/NFS0 (facoltativa)
-;   8. documentazione: lingua e cassetto (facoltativa)
+;   7. NFSPrefs con icona in SYS:Prefs o altro cassetto (facoltativo;
+;      richiede MUI 3.8, se manca lo dice e propone di saltare)
+;   8. mountlist di esempio in SYS:Storage/DOSDrivers/NFS0 (facoltativa)
+;   9. documentazione: lingua e cassetto (facoltativa)
 ;
 ; NG-nfs-handler -- LGPL-2.1
 ; Copyright (C) 2026 VagaPPC (Benedetto Lorello)
@@ -119,17 +121,83 @@
       (all))))
 
 ; ------------------------------------------------------- handler e comandi --
-(copylib
-  (prompt (if #it "Copio nfs-handler in L:" "Copying nfs-handler to L:"))
-  (help @copylib-help)
-  (source (tackon #base (tackon #src "L/nfs-handler")))
-  (dest "L:"))
+; Aggiornamento: un file in uso (handler montato, programma aperto) non si
+; puo' sovrascrivere ("oggetto in uso"), ma si puo' rinominare. Quindi:
+; il vecchio diventa <nome>.old, si copia il nuovo, si cancella il vecchio.
+; Il .old si cancella con C:Delete FORCE (il comando delete dell'Installer
+; non ci riusciva, dalla Shell si'). Se non si cancella, l'Installer lo
+; dice ("risorsa in uso"):
+; un .old di prima ancora in uso impedisce l'aggiornamento di quel file.
+(set #f "L:nfs-handler")
+(set #ok 1)
+(if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+(if (exists (cat #f ".old") (noreq))
+  (
+    (set #ok 0)
+    (message
+      (if #it
+        (cat "Risorsa in uso: " #f ".old (versione precedente) non si puo' cancellare.\n\n"
+             #f " non viene aggiornato. Smonta i volumi NFS, chiudi NFSPrefs "
+             "(o riavvia) e ripeti l'installazione.")
+        (cat "Resource in use: " #f ".old (previous version) cannot be deleted.\n\n"
+             #f " is not updated. Unmount the NFS volumes, quit NFSPrefs "
+             "(or reboot) and run the installation again."))
+      (all))))
+(if #ok
+  (
+    (if (exists #f (noreq)) (rename #f (cat #f ".old")))
+    (copylib
+      (prompt (if #it "Copio nfs-handler in L:" "Copying nfs-handler to L:"))
+      (help @copylib-help)
+      (source (tackon #base (tackon #src "L/nfs-handler")))
+      (dest "L:"))
+    (if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+    (if (exists (cat #f ".old") (noreq))
+      (message
+        (if #it
+          (cat "Risorsa in uso: la versione precedente di " #f " e' ancora in uso. "
+               "Il nuovo file e' installato; il vecchio resta come " #f ".old e "
+               "si puo' cancellare dopo un riavvio.")
+          (cat "Resource in use: the previous version of " #f " is still in use. "
+               "The new file is installed; the old one stays as " #f ".old and "
+               "can be deleted after a reboot."))
+        (all)))))
 (if (<> #plat 1)
-  (copylib
-    (prompt (if #it "Copio NFSDismount in C:" "Copying NFSDismount to C:"))
-    (help @copylib-help)
-    (source (tackon #base (tackon #src "C/NFSDismount")))
-    (dest "C:")))
+  (
+    (set #f "C:NFSDismount")
+    (set #ok 1)
+    (if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+    (if (exists (cat #f ".old") (noreq))
+      (
+        (set #ok 0)
+        (message
+          (if #it
+            (cat "Risorsa in uso: " #f ".old (versione precedente) non si puo' cancellare.\n\n"
+                 #f " non viene aggiornato. Smonta i volumi NFS, chiudi NFSPrefs "
+                 "(o riavvia) e ripeti l'installazione.")
+            (cat "Resource in use: " #f ".old (previous version) cannot be deleted.\n\n"
+                 #f " is not updated. Unmount the NFS volumes, quit NFSPrefs "
+                 "(or reboot) and run the installation again."))
+          (all))))
+    (if #ok
+      (
+        (if (exists #f (noreq)) (rename #f (cat #f ".old")))
+        (copylib
+          (prompt (if #it "Copio NFSDismount in C:" "Copying NFSDismount to C:"))
+          (help @copylib-help)
+          (source (tackon #base (tackon #src "C/NFSDismount")))
+          (dest "C:"))
+        (if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+        (if (exists (cat #f ".old") (noreq))
+          (message
+            (if #it
+              (cat "Risorsa in uso: la versione precedente di " #f " e' ancora in uso. "
+                   "Il nuovo file e' installato; il vecchio resta come " #f ".old e "
+                   "si puo' cancellare dopo un riavvio.")
+              (cat "Resource in use: the previous version of " #f " is still in use. "
+                   "The new file is installed; the old one stays as " #f ".old and "
+                   "can be deleted after a reboot."))
+            (all)))))))
 
 ; ------------------------------------------------------ strumenti di prova --
 (if (= #src "OS3")
@@ -145,6 +213,72 @@
       (source (tackon #base "OS3/Tools"))
       (dest "C:")
       (all))))
+
+; ------------------------------------------------------------ NFSPrefs --
+; un solo binario 68k per tutti i sistemi, richiede MUI 3.8 (V19; Zune su
+; AROS)
+(set #mui (>= (getversion "muimaster.library") (* 19 65536)))
+(if (not #mui)
+  (message
+    (if #it
+      (cat "NFSPrefs (crea, monta e smonta i volumi NFS da una finestra) "
+           "richiede MUI 3.8 o successivo, che non e' installato.\n\n"
+           "MUI 5 e' libero su Aminet (util/libs/MUI). Puoi installare "
+           "NFSPrefs lo stesso e usarlo dopo aver installato MUI.")
+      (cat "NFSPrefs (creates, mounts and unmounts NFS volumes from a window) "
+           "needs MUI 3.8 or newer, which is not installed.\n\n"
+           "MUI 5 is free on Aminet (util/libs/MUI). You can install "
+           "NFSPrefs anyway and use it once MUI is installed."))
+    (all)))
+(set #prefs 0)
+(if (askbool
+      (prompt (if #it "Installare NFSPrefs (con icona)?"
+                      "Install NFSPrefs (with icon)?"))
+      (help @askbool-help)
+      (choices (if #it "Si'" "Yes") (if #it "No, salta" "No, skip"))
+      (default (if #mui 1 0)))
+  (
+    (set #pdir
+      (askdir
+        (prompt (if #it "Dove copiare NFSPrefs?" "Where to copy NFSPrefs?"))
+        (help @askdir-help)
+        (default "SYS:Prefs")))
+    (set #f (tackon #pdir "NFSPrefs"))
+    (set #ok 1)
+    (if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+    (if (exists (cat #f ".old") (noreq))
+      (
+        (set #ok 0)
+        (message
+          (if #it
+            (cat "Risorsa in uso: " #f ".old (versione precedente) non si puo' cancellare.\n\n"
+                 #f " non viene aggiornato. Smonta i volumi NFS, chiudi NFSPrefs "
+                 "(o riavvia) e ripeti l'installazione.")
+            (cat "Resource in use: " #f ".old (previous version) cannot be deleted.\n\n"
+                 #f " is not updated. Unmount the NFS volumes, quit NFSPrefs "
+                 "(or reboot) and run the installation again."))
+          (all))))
+    (if #ok
+      (
+        (if (exists #f (noreq)) (rename #f (cat #f ".old")))
+        (copyfiles
+          (prompt (if #it (cat "Copio NFSPrefs in " #pdir) (cat "Copying NFSPrefs to " #pdir)))
+          (help @copyfiles-help)
+          (source (tackon #base "NFSPrefs"))
+          (dest #pdir)
+          (infos))
+        (if (exists (cat #f ".old") (noreq)) (run (cat "C:Delete \"" #f ".old\" FORCE QUIET")))
+        (if (exists (cat #f ".old") (noreq))
+          (message
+            (if #it
+              (cat "Risorsa in uso: la versione precedente di " #f " e' ancora in uso. "
+                   "Il nuovo file e' installato; il vecchio resta come " #f ".old e "
+                   "si puo' cancellare dopo un riavvio.")
+              (cat "Resource in use: the previous version of " #f " is still in use. "
+                   "The new file is installed; the old one stays as " #f ".old and "
+                   "can be deleted after a reboot."))
+            (all)))))
+    (set #prefs 1)))
 
 ; ------------------------------------------------- mountlist di esempio --
 (set #mdir "SYS:Storage/DOSDrivers")
@@ -224,13 +358,17 @@
          "  - da Shell: Mount NFS0:\n"
          "  - dal Workbench: doppio clic sull'icona NFS0 in SYS:Storage/DOSDrivers\n"
          "  - all'avvio: sposta NFS0 (con l'icona) in SYS:Devs/DOSDrivers\n\n"
-         (if (= #plat 1) "Per smontare: Dismount NFS0:" "Per smontare: NFSDismount NFS0:"))
+         (if (= #plat 1) "Per smontare: Dismount NFS0:" "Per smontare: NFSDismount NFS0:")
+         (if #prefs (cat "\n\nOppure usa NFSPrefs (" (tackon #pdir "NFSPrefs") ") per creare, "
+                         "montare e smontare i volumi.") ""))
     (cat "Installation complete.\n\n"
          "To mount the volume:\n"
          "  - from the Shell: Mount NFS0:\n"
          "  - from Workbench: double-click the NFS0 icon in SYS:Storage/DOSDrivers\n"
          "  - at boot: move NFS0 (with its icon) to SYS:Devs/DOSDrivers\n\n"
-         (if (= #plat 1) "To unmount: Dismount NFS0:" "To unmount: NFSDismount NFS0:")))
+         (if (= #plat 1) "To unmount: Dismount NFS0:" "To unmount: NFSDismount NFS0:")
+         (if #prefs (cat "\n\nOr use NFSPrefs (" (tackon #pdir "NFSPrefs") ") to create, "
+                         "mount and unmount volumes.") "")))
   (all))
 
 (exit (quiet))

@@ -97,7 +97,7 @@ $(BUILD)/libnfs.a: $(LIBNFS_OBJ)
 	$(AR) rcs $@ $^
 
 ifeq ($(PLATFORM),os3)
-all: pktlog nfsdismount nfsls handler notifytest
+all: pktlog nfsdismount nfsls handler notifytest nfsprefs
 else
 # OS4 e MorphOS: gli strumenti esistono solo per OS3
 all: handler
@@ -168,11 +168,31 @@ $(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/l
 # (minilibc.o anche dopo libnfs.a: risolve i simboli richiesti dalla libreria)
 endif
 
+# NFSPrefs: un solo binario 68k anche per OS4, MorphOS e AROS 68k (GadTools)
+nfsprefs: $(BUILD)/NFSPrefs $(BUILD)/NFSPrefs.info
+# icona in stile Prefs di OS3, generata da tools/nfsprefs_icon.py
+$(BUILD)/NFSPrefs.info: src/prefs/NFSPrefs.info | $(BUILD)
+	cp $< $@
+
+# l'icona predefinita delle mountlist (src/prefs/mountlist.info) e' nel binario
+$(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
+	@mkdir -p $(dir $@)
+	cd src/prefs && xxd -i mountlist.info > $(CURDIR)/$@
+
+# elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
+$(BUILD)/NFSPrefs: src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
+                   src/prefs/mui_stubs.c \
+                   $(BUILD)/obj/mountlist_icon.h \
+                   $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj $(TOOL_LDFLAGS) -s -o $@ \
+	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c \
+	      $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a
+
 nfsls: $(BUILD)/nfsls
 
 $(BUILD)/nfsls: tools/nfsls/nfsls.c $(BUILD)/libnfs.a
 	$(CC) $(TOOL_CFLAGS) $(LIBNFS_INC) -DAROS -DHAVE_CONFIG_H $(TOOL_LDFLAGS) \
-	      -o $@ $(M68K_PREFIX)/m68k-amigaos/libnix/lib/swapstack.o $< $(BUILD)/libnfs.a
+	      -o $@ $< $(BUILD)/libnfs.a
 
 # ------------------------------------------------------------ clib4probe --
 # OS4: handler di prova con clib4 senza crt0 (vedi tools/clib4probe/).
@@ -234,7 +254,7 @@ distdir:
 	@command -v $(OS3_STRIP) >/dev/null || { echo "m68k-amigaos-strip non trovato: make dist M68K_PREFIX=..."; exit 1; }
 	@test -f $(CLIB4_LICENSE) || { echo "LICENSE di clib4 non trovata: make dist OS4_SDK=..."; exit 1; }
 	@test -x $(MOS_STRIP) || { echo "ppc-morphos-strip non trovato: make dist MOS_PREFIX=..."; exit 1; }
-	$(MAKE) PLATFORM=os3 nfsdismount nfsls handler notifytest
+	$(MAKE) PLATFORM=os3 nfsdismount nfsls handler notifytest nfsprefs
 	$(MAKE) PLATFORM=os4 handler
 	$(MAKE) PLATFORM=mos MOS_PREFIX=$(DIST_MOS_PREFIX) handler
 	rm -rf $(DIST_TOP)
@@ -242,6 +262,9 @@ distdir:
 	         $(DIST_DIR)/OS4/L $(DIST_DIR)/MOS/L $(DIST_DIR)/MOS/C \
 	         $(DIST_DIR)/Docs $(DIST_DIR)/Source
 	cp build/os3/nfs-handler $(DIST_DIR)/OS3/L/
+	@# NFSPrefs: un solo binario 68k per tutti i sistemi, in cima all'archivio
+	cp build/os3/NFSPrefs build/os3/NFSPrefs.info $(DIST_DIR)/
+	$(OS3_STRIP) $(DIST_DIR)/NFSPrefs
 	cp build/os3/NFSDismount $(DIST_DIR)/OS3/C/
 	cp build/os3/nfsls build/os3/NotifyTest $(DIST_DIR)/OS3/Tools/
 	$(OS3_STRIP) $(DIST_DIR)/OS3/L/nfs-handler $(DIST_DIR)/OS3/C/NFSDismount \
@@ -275,4 +298,4 @@ dist: distdir
 clean:
 	rm -rf build
 
-.PHONY: probe bigtest all pktlog nfsdismount nfsls handler notifytest distdir dist clean
+.PHONY: probe bigtest all pktlog nfsdismount nfsls nfsprefs handler notifytest distdir dist clean
