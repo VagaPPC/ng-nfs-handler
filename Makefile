@@ -229,14 +229,15 @@ DIST_MOS_PREFIX := $(or $(MOS_PREFIX),$(firstword $(wildcard /opt/ppc-morphos) \
                    $(wildcard $(HOME)/toolchains/ppc-morphos)))
 MOS_STRIP := $(DIST_MOS_PREFIX)/bin/ppc-morphos-strip
 
-dist:
+# distdir: solo la cartella build/dist (per le prove); dist: anche il .lha
+distdir:
 	@command -v $(OS3_STRIP) >/dev/null || { echo "m68k-amigaos-strip non trovato: make dist M68K_PREFIX=..."; exit 1; }
 	@test -f $(CLIB4_LICENSE) || { echo "LICENSE di clib4 non trovata: make dist OS4_SDK=..."; exit 1; }
 	@test -x $(MOS_STRIP) || { echo "ppc-morphos-strip non trovato: make dist MOS_PREFIX=..."; exit 1; }
 	$(MAKE) PLATFORM=os3 nfsdismount nfsls handler notifytest
 	$(MAKE) PLATFORM=os4 handler
 	$(MAKE) PLATFORM=mos MOS_PREFIX=$(DIST_MOS_PREFIX) handler
-	rm -rf $(DIST_TOP) build/NG-nfs-handler.lha
+	rm -rf $(DIST_TOP)
 	mkdir -p $(DIST_DIR)/OS3/L $(DIST_DIR)/OS3/C $(DIST_DIR)/OS3/Tools \
 	         $(DIST_DIR)/OS4/L $(DIST_DIR)/MOS/L $(DIST_DIR)/MOS/C \
 	         $(DIST_DIR)/Docs $(DIST_DIR)/Source
@@ -258,13 +259,20 @@ dist:
 	cp doc/nfs-handler.txt doc/nfs-handler.it.txt COPYING $(DIST_DIR)/Docs/
 	cp libnfs/COPYING $(DIST_DIR)/Docs/COPYING.libnfs
 	cp $(CLIB4_LICENSE) $(DIST_DIR)/Docs/COPYING.clib4
-	cp dist/NG-nfs-handler.readme $(DIST_TOP)/
+	cp dist/NG-nfs-handler.readme $(DIST_DIR)/
+	cp dist/Install-NG-nfs-handler dist/Install-NG-nfs-handler.info $(DIST_DIR)/
+	python3 tools/txt2guide.py doc/nfs-handler.txt $(DIST_DIR)/Docs/nfs-handler.guide
+	python3 tools/txt2guide.py doc/nfs-handler.it.txt $(DIST_DIR)/Docs/nfs-handler.it.guide
 	git ls-files -z -- Makefile README.md COPYING src tools libnfs test doc dist | \
 	    xargs -0 cp --parents -t $(DIST_DIR)/Source/
-	cd $(DIST_TOP) && lha -aq ../NG-nfs-handler.lha NG-nfs-handler NG-nfs-handler.readme
+
+dist: distdir
+	rm -f build/NG-nfs-handler.lha
+	@# tutto in un solo cassetto: NG-nfs-handler/ (readme compreso)
+	cd $(DIST_TOP) && lha -aq ../NG-nfs-handler.lha NG-nfs-handler
 	@echo "Creato build/NG-nfs-handler.lha"
 
 clean:
 	rm -rf build
 
-.PHONY: probe bigtest all pktlog nfsdismount nfsls handler notifytest dist clean
+.PHONY: probe bigtest all pktlog nfsdismount nfsls handler notifytest distdir dist clean

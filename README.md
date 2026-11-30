@@ -1,14 +1,15 @@
 # NG-nfs-handler
 
-NFSv3 client filesystem handler for AmigaOS and MorphOS. It mounts NFS exports (e.g. from
+NFSv3 client filesystem handler for AmigaOS, MorphOS and AROS 68k. It mounts NFS exports (e.g. from
 a Linux server) as a normal AmigaDOS volume: put `nfs-handler` in `L:`, mount
 it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x, MorphOS) or
 `C:Dismount` (AmigaOS 4.1).
 
-**Status: 1.1.1.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1 and MorphOS.
+**Status: 1.1.2.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1, MorphOS and AROS
+68k / ApolloOS (with the AmigaOS 3.x binary).
 Verified on a Vampire V4 with Roadshow, in Amiberry, on an
-AmigaOne X5000 (AmigaOS 4.1 FE, clib4) and on a Mac mini G4 (MorphOS 3.21).
-A port to AROS is planned.
+AmigaOne X5000 (AmigaOS 4.1 FE, clib4), on a Mac mini G4 (MorphOS 3.21) and
+on ApolloOS (AROS 68k) on a Vampire V4. A native port to AROS i386 is planned.
 
 ## Features
 
@@ -53,7 +54,7 @@ with the official SDK, set `MOS_PREFIX` if it is not in `/opt/ppc-morphos`.
 | `libnfs/` | libnfs 8.1.0, unmodified (see `libnfs/VENDOR.txt`) |
 | `tools/` | `NFSDismount`, `nfsls`, `NotifyTest`, `pktlog-handler` (packet logger used to study DOS behaviour) |
 | `test/` | AmigaDOS test scripts and mountlists |
-| `dist/` | release files: Aminet readme, `OS3/`, `OS4/` and `MOS/` example mountlists with icons |
+| `dist/` | release files: Aminet readme, Installer script with icon, `OS3/`, `OS4/` and `MOS/` example mountlists with icons |
 
 ## License
 

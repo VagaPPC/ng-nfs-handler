@@ -1,4 +1,4 @@
-NG-nfs-handler 1.1.1 -- handler per filesystem NFS su AmigaOS
+NG-nfs-handler 1.1.2 -- handler per filesystem NFS su AmigaOS
 =============================================================
 
 NG-nfs-handler monta le condivisioni NFS di un server Linux (o di qualsiasi
@@ -21,14 +21,16 @@ in L: e montare con una mountlist standard; si smonta con NFSDismount
 
 Provato su: ROM AmigaOS 3.1 + 3.9 (Vampire V4, Roadshow 4.364), AmigaOS 3.9
 in Amiberry (emulazione bsdsocket), AmigaOS 4.1 FE (AmigaOne X5000, clib4
-2.5, Roadshow), MorphOS 3.21 (Mac mini G4).
+2.5, Roadshow), MorphOS 3.21 (Mac mini G4), ApolloOS (AROS 68k) su
+Vampire V4.
 
 
 1. Requisiti
 ------------
 
   - AmigaOS 3.1 o successivo, 68020 o superiore; oppure AmigaOS 4.1 con
-    clib4.library 2.5 o successiva (da OS4Depot); oppure MorphOS 3.x
+    clib4.library 2.5 o successiva (da OS4Depot); oppure MorphOS 3.x;
+    oppure AROS 68k / ApolloOS
   - uno stack TCP/IP con bsdsocket.library (Roadshow, AmiTCP, Miami,
     Genesis, oppure l'emulazione bsdsocket di UAE/Amiberry)
   - un server NFS con NFSv3 su TCP attivo (nfs-kernel-server di Linux lo
@@ -39,7 +41,19 @@ in Amiberry (emulazione bsdsocket), AmigaOS 4.1 FE (AmigaOne X5000, clib4
 ----------------
 
 L'archivio ha un cassetto per sistema: OS3/ (AmigaOS 3.x, 68k), OS4/
-(AmigaOS 4.1, PPC) e MOS/ (MorphOS, PPC). Su AmigaOS 3.x:
+(AmigaOS 4.1, PPC) e MOS/ (MorphOS, PPC). AROS 68k e ApolloOS usano i file
+di OS3/.
+
+Il modo più semplice è l'icona Install-NG-nfs-handler nel cassetto
+principale dell'archivio (Installer, sempre al livello Expert). Chiede la lingua, la licenza (va
+accettata) e il sistema (riconosciuto, si può cambiare), poi copia
+l'handler in L: e NFSDismount in C: (AmigaOS 4.1: niente NFSDismount).
+Passi facoltativi, ognuno si può saltare: gli strumenti di prova (AmigaOS
+3.x e AROS 68k), la mountlist di esempio come SYS:Storage/DOSDrivers/NFS0
+(con icona) e questa documentazione (AmigaGuide e testo, in inglese,
+italiano o entrambe) in SYS:Docs, SYS:Documentation o un altro cassetto.
+
+Per installare a mano, su AmigaOS 3.x e AROS 68k:
 
   Copy OS3/L/nfs-handler     L:
   Copy OS3/C/NFSDismount     C:
@@ -65,7 +79,7 @@ Montaggio e uso:
   Dir NAS:
 
 NFS0: è il device, NAS: il nome del volume (opzione VOLUME=).
-Per smontare su AmigaOS 3.x e MorphOS:
+Per smontare su AmigaOS 3.x, AROS 68k e MorphOS:
 
   NFSDismount NFS0:
 

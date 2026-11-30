@@ -1,0 +1,55 @@
+; Prova funzionale su AROS 68k (Amiberry, configurazione AROS68k.uae):
+; il binario OS3 cosi' com'e', con la mountlist di test/real/local/NFS0.
+; Richiede Assign NGNFS: SERVER:Amiga/Programmi/Miei/ng-nfs-handler
+; Risultati: NGNFS:build/aros68k-func-out.txt e NGNFS:build/aros68k-func.log
+FailAt 21
+Set O NGNFS:build/aros68k-func-out.txt
+Delete RAM:nfs-handler.log RAM:rt ALL QUIET >NIL:
+MakeDir RAM:rt
+Echo "== versioni" >$O
+Version >>$O
+Version bsdsocket.library >>$O
+; parametri della rete locale in test/real/local/ (non nel repository)
+If EXISTS NGNFS:test/real/local/NFS0
+  Mount NGNFS:test/real/local/NFS0 >>$O
+Else
+  Mount NGNFS:test/real/NFS0 >>$O
+EndIf
+Wait 2
+Echo "== lettura" >>$O
+Info NAS: >>$O
+List NAS: >>$O
+Type NAS:readme.txt >>$O
+Type "NAS:àCCENTATO É.TXT" >>$O
+List NAS:DIR1/SUB >>$O
+List NAS:link_a_dir1/ >>$O
+Copy NAS:dir1/sub/file.bin RAM:rt/ >>$O
+Echo "rc=$RC" >>$O
+Copy RAM:rt/file.bin NGNFS:build/aros68k-copy.bin >>$O
+Echo "== assign (List NGTEST: deve mostrare solo sub, NGTEST:/ la radice)" >>$O
+Assign NGTEST: NAS:dir1 >>$O
+List NGTEST: >>$O
+List NGTEST:sub >>$O
+List NGTEST:/ >>$O
+Assign NGTEST: REMOVE >>$O
+Echo "== scrittura" >>$O
+Echo "prima riga" >NAS:nuovo.txt
+Echo >>NAS:nuovo.txt "seconda riga"
+Type NAS:nuovo.txt >>$O
+Copy RAM:rt/file.bin NAS:copia.bin >>$O
+Echo "rc=$RC" >>$O
+MakeDir NAS:NuovaDir >>$O
+Rename NAS:nuovo.txt NAS:NuovaDir/rinominato.txt >>$O
+Rename NAS:copia.bin NAS:COPIA.BIN >>$O
+Protect NAS:NuovaDir/rinominato.txt w SUB >>$O
+List NAS:NuovaDir >>$O
+List NAS:#?.BIN >>$O
+; FORCE: il Delete di AROS rispetta il bit d (tolto da Protect w SUB)
+Delete NAS:NuovaDir ALL FORCE QUIET >>$O
+Delete NAS:COPIA.BIN QUIET >>$O
+Echo "rc=$RC" >>$O
+Echo "== dismount" >>$O
+NGNFS:build/os3/NFSDismount NFS0: >>$O
+Copy RAM:nfs-handler.log NGNFS:build/aros68k-func.log QUIET
+Delete RAM:rt ALL QUIET >NIL:
+Echo "== FINE" >>$O

@@ -3,6 +3,7 @@
 
   icontool.py list ICON.info
   icontool.py set  ICON.info OUT.info TOOLTYPE...   (lista vuota = nessuno)
+  icontool.py deftool ICON.info OUT.info TOOL       (programma predefinito)
 
 Formato: struct DiskObject (78 byte), eventuale DrawerData, Image normale e
 selezionata, DefaultTool, ToolTypes, ToolWindow, DrawerData2, poi l'eventuale
@@ -55,6 +56,24 @@ def parse(buf):
     return tt_start, off, tts, bool(tooltypes)
 
 
+def deftool_span(buf):
+    """(inizio, fine) della stringa DefaultTool (lunghezza compresa) o None"""
+    flags = struct.unpack_from('>H', buf, 4 + 12)[0]
+    gad_render, sel_render = struct.unpack_from('>II', buf, 4 + 18)
+    deftool, _tt, _cx, _cy, drawer = struct.unpack_from('>IIiiI', buf, 50)
+    off = 78
+    if drawer:
+        off += 56
+    if gad_render:
+        off += _image_size(buf, off)
+    if sel_render and (flags & 0x0002):
+        off += _image_size(buf, off)
+    if not deftool:
+        return None
+    _, end = _string(buf, off)
+    return off, end
+
+
 def is_newicon(t):
     return t.startswith((b'IM1=', b'IM2=')) or t.startswith(b'*** DON')
 
@@ -82,6 +101,18 @@ def main(argv):
         struct.pack_into('>I', out, 54, 0x00DEAD00 if new else 0)
         open(argv[3], 'wb').write(out)
         assert parse(out)[2] == new
+        return 0
+    if len(argv) == 5 and argv[1] == 'deftool':
+        buf = bytearray(open(argv[2], 'rb').read())
+        span = deftool_span(buf)
+        tool = argv[4].encode('latin-1')
+        body = struct.pack('>I', len(tool) + 1) + tool + b'\0'
+        if span:
+            out = bytearray(buf[:span[0]]) + body + buf[span[1]:]
+        else:
+            raise SystemExit('icona senza DefaultTool')
+        open(argv[3], 'wb').write(out)
+        assert parse(out)[2] == parse(buf)[2]
         return 0
     print(__doc__, file=sys.stderr)
     return 2

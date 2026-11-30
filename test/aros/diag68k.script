@@ -1,0 +1,29 @@
+; Diagnosi su ApolloOS (AROS 68k) con il binario OS3: dove si ferma l'handler?
+; Device NFSA, volume NASA (NFS0 della prova precedente puo' essere rimasto
+; montato a meta': riavviare prima). Log diretto su NGNFS:.
+; Richiede Assign NGNFS: e test/aros/local/NFSA (fuori da git).
+; Risultati: NGNFS:build/aros68k-diag-out.txt e NGNFS:build/aros68k-diag.log
+FailAt 21
+Set O NGNFS:build/aros68k-diag-out.txt
+Delete NGNFS:build/aros68k-diag.log QUIET >NIL:
+Echo "== versioni" >$O
+Version >>$O
+Version bsdsocket.library >>$O
+Version NGNFS:build/os3/nfs-handler >>$O
+Echo "== mount NFSA" >>$O
+Mount NGNFS:test/aros/local/NFSA >>$O
+Echo "rc=$RC" >>$O
+Wait 3
+Echo "== device" >>$O
+Assign DEVICES >>$O
+Echo "== volumi" >>$O
+Assign VOLUMES >>$O
+Echo "== processi" >>$O
+Status >>$O
+Echo "== Info NASA:" >>$O
+Info NASA: >>$O
+Echo "rc=$RC" >>$O
+Echo "== List NASA:" >>$O
+List NASA: >>$O
+Echo "rc=$RC" >>$O
+Echo "== FINE (NFSA resta montato: riavviare)" >>$O

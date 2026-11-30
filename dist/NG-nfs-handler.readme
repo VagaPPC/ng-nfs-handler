@@ -2,21 +2,32 @@ Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
 Uploader:     VagaPPC (Benedetto Lorello)
 Type:         comm/net
-Version:      1.1.1
-Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0
+Version:      1.1.2
+Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
               OS4: clib4.library 2.5 or newer (OS4Depot)
               MorphOS: MorphOS 3.x
+              AROS 68k / ApolloOS: as OS3
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
 normal AmigaDOS volume. It is a DOS handler: put it in L:, mount it with a
 standard mountlist and unmount it with NFSDismount (OS3, MorphOS) or
 C:Dismount (OS4).
 
-One archive for all systems: take the files from OS3/, OS4/ or MOS/. Each
+Install with the Install-NG-nfs-handler icon (Installer, asks to accept
+the license and detects the system), or by hand: one archive for all
+systems, take the files from OS3/ (also for AROS 68k / ApolloOS), OS4/
+or MOS/. Each
 contains L/nfs-handler and an example mountlist with icon in
 Storage/DOSDrivers/.
+
+Known problem with the Installer: the system is chosen from a list of
+four entries, and the Installer of the 68k systems (AmigaOS 3.x, AROS 68k)
+may show only the first three, so the last one (MorphOS) cannot be
+selected. If this happens, use a replacement Installer such as
+InstallerNG (Aminet util/sys/InstallerNG) or InstallerLG, or install by
+hand as described above.
 
 Features
   - NFSv3 over TCP, libnfs 8.1.0 built in
@@ -27,14 +38,16 @@ Features
   - DOS notification (StartNotify) by polling
   - lazy mount: can be mounted at boot before the TCP/IP stack is up
   - automatic reconnection when the server restarts
-  - clean unmount with NFSDismount (OS3, MorphOS) or C:Dismount (OS4); on OS4 also
+  - clean unmount with NFSDismount (OS3, MorphOS, AROS) or C:Dismount
+    (OS4); on OS4 also
     with files or locks still open
   - OS4 and MorphOS: 64-bit packets, files larger than 4 GB
   - OS4: options also as tooltypes in the icon of the mountlist
   - TIMEOUT option: Mount gives up on an unreachable server
 
 Tested on a Vampire V4 (Roadshow 4.364), in Amiberry, on an AmigaOne
-X5000 (AmigaOS 4.1 FE, clib4 2.5) and on a Mac mini G4 (MorphOS 3.21).
+X5000 (AmigaOS 4.1 FE, clib4 2.5), on a Mac mini G4 (MorphOS 3.21) and
+on ApolloOS (AROS 68k) on a Vampire V4.
 On the Vampire it is as fast as smb2fs (about 2.5 MB/s reading, limited by
 the network hardware).
 

@@ -11,3 +11,4 @@ build/
 test/real/local/
 test/os4/local/
 test/mos/local/
+test/aros/local/

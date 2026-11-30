@@ -71,7 +71,7 @@ typedef struct timerequest timereq_t;
 #define ACTION_SHUTDOWN 3000    /* OS4 (V51+): sostituisce ACTION_DIE */
 #endif
 
-#define HANDLER_VERSION "nfs-handler 1.1.1 (28.11.2026)"
+#define HANDLER_VERSION "nfs-handler 1.1.2 (28.11.2026)"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */

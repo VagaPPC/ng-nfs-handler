@@ -1,0 +1,236 @@
+; $VER: Install-NG-nfs-handler 1.1.2 (28.11.2026)
+;
+; Script per Installer: AmigaOS 3.x, AmigaOS 4.1, MorphOS, AROS 68k.
+; Livello utente sempre Expert, qualunque livello scelga l'utente: in
+; Novice Installer non mostra le domande e usa le risposte predefinite (la
+; licenza si riapriva all'infinito). Passi:
+;   1. lingua (English / Italiano)
+;   2. cassetto dell'archivio (chiesto solo se Docs/COPYING non si trova)
+;   3. licenza: Accetto / Non accetto / Leggi
+;   4. sistema, in un'unica lista (riconosciuto e proposto)
+;   5. nfs-handler in L:, NFSDismount in C: (non su OS4)
+;   6. strumenti di prova in C: (facoltativi, AmigaOS 3.x e AROS 68k)
+;   7. mountlist di esempio in SYS:Storage/DOSDrivers/NFS0 (facoltativa)
+;   8. documentazione: lingua e cassetto (facoltativa)
+;
+; NG-nfs-handler -- LGPL-2.1
+; Copyright (C) 2026 VagaPPC (Benedetto Lorello)
+
+(user 2)
+
+; ---------------------------------------------------------------- lingua --
+(set #it
+  (= 1 (askchoice
+         (prompt "Language / Lingua")
+         (help @askchoice-help)
+         (choices "English" "Italiano")
+         (default (if (= @language "italiano") 1 0)))))
+(set @default-dest "L:")
+
+; ------------------------------------------------- cassetto dell'archivio --
+(set #base (pathonly @icon))
+(if (not (exists (tackon #base "Docs/COPYING") (noreq))) (set #base ""))
+(while (not (exists (tackon #base "Docs/COPYING") (noreq)))
+  (set #base
+    (askdir
+      (prompt
+        (if #it
+          "Seleziona il cassetto NG-nfs-handler dell'archivio (quello con OS3, OS4, MOS e Docs)."
+          "Select the NG-nfs-handler drawer of the archive (the one with OS3, OS4, MOS and Docs)."))
+      (help @askdir-help)
+      (default "SYS:")
+      (disk))))
+
+; ------------------------------------------------------------- licenza --
+(set #lic 0)
+(while (= #lic 0)
+  (set #ans
+    (askchoice
+      (prompt
+        (if #it
+          (cat "NG-nfs-handler e' software libero, distribuito secondo la "
+               "GNU Lesser General Public License versione 2.1 (LGPL 2.1).\n\n"
+               "Contiene libnfs (LGPL 2.1 / BSD); la versione per AmigaOS 4.1 "
+               "usa clib4 (BSD 3-Clause).\n\n"
+               "Il programma e' fornito SENZA ALCUNA GARANZIA.\n\n"
+               "Per installare devi accettare la licenza.")
+          (cat "NG-nfs-handler is free software, distributed under the "
+               "GNU Lesser General Public License version 2.1 (LGPL 2.1).\n\n"
+               "It includes libnfs (LGPL 2.1 / BSD); the AmigaOS 4.1 version "
+               "uses clib4 (BSD 3-Clause).\n\n"
+               "The program comes WITHOUT ANY WARRANTY.\n\n"
+               "You must accept the license to install.")))
+      (help @askchoice-help)
+      (choices
+        (if #it "Accetto" "I accept")
+        (if #it "Non accetto" "I do not accept")
+        (if #it "Leggi la licenza" "Read the license"))
+      (default 0)))
+  (if (= #ans 0) (set #lic 1))
+  (if (= #ans 1)
+    (abort (if #it "Licenza non accettata: installazione annullata."
+                   "License not accepted: installation cancelled.")))
+  (if (= #ans 2)
+    (if (exists "SYS:Utilities/MultiView" (noreq))
+      (run (cat "SYS:Utilities/MultiView \"" (tackon #base "Docs/COPYING") "\""))
+      (message (if #it "MultiView non trovato: leggi Docs/COPYING con un editor di testo."
+                       "MultiView not found: read Docs/COPYING with a text editor.")
+               (all)))))
+
+; ------------------------------------------------------------- sistema --
+; 0 = AmigaOS 3.x, 1 = AmigaOS 4.1, 2 = MorphOS, 3 = AROS 68k
+(set #exec (/ (getversion "exec.library" (resident)) 65536))
+(set #plat 0)
+(if (getversion "aros.library" (resident))
+  (set #plat 3)
+  (if (>= #exec 50)
+    (if (exists "MOSSYS:" (noreq)) (set #plat 2) (set #plat 1))))
+; Una sola lista: voce 0 = AmigaOS 3.x, 1 = AROS 68k, 2 = AmigaOS 4.1,
+; 3 = MorphOS (diverso dall'ordine di #plat).
+(set #sel
+  (askchoice
+    (prompt (if #it "Sistema riconosciuto. Confermalo o cambialo:"
+                    "Detected system. Confirm or change it:"))
+    (help @askchoice-help)
+    (choices (if #it "AmigaOS 3.x (Kickstart 3.1+, 68020+, file fino a 2 GB)"
+                     "AmigaOS 3.x (Kickstart 3.1+, 68020+, files up to 2 GB)")
+             (if #it "AROS 68k o ApolloOS (68020+, file fino a 2 GB)"
+                     "AROS 68k or ApolloOS (68020+, files up to 2 GB)")
+             (if #it "AmigaOS 4.1 (PowerPC, 64 bit, file oltre 2 GB)"
+                     "AmigaOS 4.1 (PowerPC, 64 bit, files larger than 2 GB)")
+             (if #it "MorphOS (PowerPC, 64 bit, file oltre 2 GB)"
+                     "MorphOS (PowerPC, 64 bit, files larger than 2 GB)"))
+    (default (select #plat 0 2 3 1))))
+(set #plat (select #sel 0 3 1 2))
+(set #src "OS3")
+(if (= #plat 1) (set #src "OS4"))
+(if (= #plat 2) (set #src "MOS"))
+
+(if (= #plat 1)
+  (if (< (getversion "LIBS:clib4.library") (+ (* 2 65536) 5))
+    (message
+      (if #it
+        (cat "clib4.library 2.5 o successiva non trovata in LIBS:.\n\n"
+             "nfs-handler per AmigaOS 4.1 ne ha bisogno: installala da OS4Depot "
+             "prima di montare un volume.")
+        (cat "clib4.library 2.5 or newer not found in LIBS:.\n\n"
+             "nfs-handler for AmigaOS 4.1 needs it: install it from OS4Depot "
+             "before mounting a volume."))
+      (all))))
+
+; ------------------------------------------------------- handler e comandi --
+(copylib
+  (prompt (if #it "Copio nfs-handler in L:" "Copying nfs-handler to L:"))
+  (help @copylib-help)
+  (source (tackon #base (tackon #src "L/nfs-handler")))
+  (dest "L:"))
+(if (<> #plat 1)
+  (copylib
+    (prompt (if #it "Copio NFSDismount in C:" "Copying NFSDismount to C:"))
+    (help @copylib-help)
+    (source (tackon #base (tackon #src "C/NFSDismount")))
+    (dest "C:")))
+
+; ------------------------------------------------------ strumenti di prova --
+(if (= #src "OS3")
+  (if (askbool
+        (prompt (if #it "Installare gli strumenti di prova nfsls e NotifyTest in C:?"
+                        "Install the test tools nfsls and NotifyTest in C:?"))
+        (help @askbool-help)
+        (choices (if #it "Si'" "Yes") (if #it "No, salta" "No, skip"))
+        (default 0))
+    (copyfiles
+      (prompt (if #it "Copio gli strumenti in C:" "Copying the tools to C:"))
+      (help @copyfiles-help)
+      (source (tackon #base "OS3/Tools"))
+      (dest "C:")
+      (all))))
+
+; ------------------------------------------------- mountlist di esempio --
+(set #mdir "SYS:Storage/DOSDrivers")
+(if (askbool
+      (prompt
+        (if #it
+          (cat "Copiare la mountlist di esempio in " (tackon #mdir "NFS0") " (con icona)?")
+          (cat "Copy the example mountlist to " (tackon #mdir "NFS0") " (with icon)?")))
+      (help @askbool-help)
+      (choices (if #it "Si'" "Yes") (if #it "No, salta" "No, skip"))
+      (default 1))
+  (if (if (exists (tackon #mdir "NFS0") (noreq))
+        (askbool
+          (prompt (if #it (cat (tackon #mdir "NFS0") " esiste gia'. Sostituirla?")
+                          (cat (tackon #mdir "NFS0") " already exists. Replace it?")))
+          (help @askbool-help)
+          (choices (if #it "Sostituisci" "Replace") (if #it "Lascia com'e'" "Keep it"))
+          (default 0))
+        1)
+    (copyfiles
+      (prompt (if #it "Copio la mountlist di esempio" "Copying the example mountlist"))
+      (help @copyfiles-help)
+      (source (tackon #base (tackon #src "Storage/DOSDrivers/NFS0")))
+      (dest #mdir)
+      (infos))))
+
+; ------------------------------------------------------- documentazione --
+(if (askbool
+      (prompt (if #it "Installare la documentazione (AmigaGuide e testo)?"
+                      "Install the documentation (AmigaGuide and text)?"))
+      (help @askbool-help)
+      (choices (if #it "Si'" "Yes") (if #it "No, salta" "No, skip"))
+      (default 1))
+  (
+    (set #lang
+      (askchoice
+        (prompt (if #it "Lingua della documentazione:" "Documentation language:"))
+        (help @askchoice-help)
+        (choices "English" "Italiano" (if #it "Entrambe" "Both"))
+        (default (if #it 1 0))))
+    (set #where
+      (askchoice
+        (prompt (if #it "Dove copiare la documentazione?" "Where to copy the documentation?"))
+        (help @askchoice-help)
+        (choices "SYS:Docs" "SYS:Documentation" (if #it "Altro cassetto..." "Other drawer..."))
+        (default (if (= #plat 1) 1 0))))
+    (set #docdir "SYS:Docs")
+    (if (= #where 1) (set #docdir "SYS:Documentation"))
+    (if (= #where 2)
+      (set #docdir
+        (askdir
+          (prompt (if #it "Scegli il cassetto della documentazione" "Choose the documentation drawer"))
+          (help @askdir-help)
+          (default "SYS:")
+          (newpath))))
+    (if (not (exists #docdir (noreq))) (makedir #docdir (infos)))
+    (if (<> #lang 1)
+      (copyfiles
+        (prompt (if #it "Copio la documentazione in inglese" "Copying the English documentation"))
+        (help @copyfiles-help)
+        (source (tackon #base "Docs"))
+        (dest #docdir)
+        (choices "nfs-handler.guide" "nfs-handler.txt")))
+    (if (<> #lang 0)
+      (copyfiles
+        (prompt (if #it "Copio la documentazione in italiano" "Copying the Italian documentation"))
+        (help @copyfiles-help)
+        (source (tackon #base "Docs"))
+        (dest #docdir)
+        (choices "nfs-handler.it.guide" "nfs-handler.it.txt")))))
+
+; ---------------------------------------------------------------- fine --
+(message
+  (if #it
+    (cat "Installazione completata.\n\n"
+         "Per montare il volume:\n"
+         "  - da Shell: Mount NFS0:\n"
+         "  - dal Workbench: doppio clic sull'icona NFS0 in SYS:Storage/DOSDrivers\n"
+         "  - all'avvio: sposta NFS0 (con l'icona) in SYS:Devs/DOSDrivers\n\n"
+         (if (= #plat 1) "Per smontare: Dismount NFS0:" "Per smontare: NFSDismount NFS0:"))
+    (cat "Installation complete.\n\n"
+         "To mount the volume:\n"
+         "  - from the Shell: Mount NFS0:\n"
+         "  - from Workbench: double-click the NFS0 icon in SYS:Storage/DOSDrivers\n"
+         "  - at boot: move NFS0 (with its icon) to SYS:Devs/DOSDrivers\n\n"
+         (if (= #plat 1) "To unmount: Dismount NFS0:" "To unmount: NFSDismount NFS0:")))
+  (all))
+
+(exit (quiet))
