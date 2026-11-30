@@ -97,7 +97,7 @@ $(BUILD)/libnfs.a: $(LIBNFS_OBJ)
 	$(AR) rcs $@ $^
 
 ifeq ($(PLATFORM),os3)
-all: pktlog nfsdismount nfsls handler notifytest
+all: pktlog nfsdismount nfsls handler notifytest nfsprefs
 else
 # OS4 e MorphOS: gli strumenti esistono solo per OS3
 all: handler
@@ -167,6 +167,17 @@ $(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/l
 	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(BUILD)/obj/src/libc/minilibc.o -lgcc
 # (minilibc.o anche dopo libnfs.a: risolve i simboli richiesti dalla libreria)
 endif
+
+# NFSPrefs: un solo binario 68k anche per OS4, MorphOS e AROS 68k (GadTools)
+nfsprefs: $(BUILD)/NFSPrefs
+
+# l'icona predefinita delle mountlist (src/prefs/mountlist.info) e' nel binario
+$(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
+	@mkdir -p $(dir $@)
+	cd src/prefs && xxd -i mountlist.info > $(CURDIR)/$@
+
+$(BUILD)/NFSPrefs: src/prefs/nfsprefs.c $(BUILD)/obj/mountlist_icon.h | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj $(TOOL_LDFLAGS) -o $@ $<
 
 nfsls: $(BUILD)/nfsls
 
@@ -275,4 +286,4 @@ dist: distdir
 clean:
 	rm -rf build
 
-.PHONY: probe bigtest all pktlog nfsdismount nfsls handler notifytest distdir dist clean
+.PHONY: probe bigtest all pktlog nfsdismount nfsls nfsprefs handler notifytest distdir dist clean
