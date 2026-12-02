@@ -177,6 +177,14 @@ StackSize = 65536 (the OS4/ and MOS/ example mountlists already do).
                      giving up with "No disk present" (Retry tries again).
   NOTIFYPOLL=4       seconds between notification polls (0 = disable
                      DOS notification)
+  TZ=rules           time zone as a POSIX TZ string, e.g.
+                     TZ=CET-1CEST,M3.5.0,M10.5.0/3 (central Europe) or
+                     TZ=GMT0BST,M3.5.0/1,M10.5.0 (UK). Server times are UTC;
+                     the handler shows them in local time with the daylight
+                     saving time of each date. Without TZ the handler uses
+                     ENV:TZ, then the system time zone (AmigaOS 4.1:
+                     timezone.library), then the Locale time zone without
+                     daylight saving time. The log shows what it uses.
   LOG=file           write a debug log (every DOS packet, NFS calls and
                      timings). Use RAM:, not a network volume. Slow!
 

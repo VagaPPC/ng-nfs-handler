@@ -2,6 +2,7 @@
 DESIGN.md
 
 # Build
+.buildnum
 build/
 *.o
 *.a

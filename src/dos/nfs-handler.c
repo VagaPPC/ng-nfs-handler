@@ -34,6 +34,7 @@
 #include <dos/filehandler.h>
 #include <dos/rdargs.h>
 #include <dos/notify.h>
+#include <dos/var.h>
 #include <devices/timer.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -49,6 +50,7 @@ long strtol(const char *s, char **end, int base);   /* minilibc; stdlib.h
 
 #include "minilibc.h"
 #include "platform.h"
+#include "tz.h"
 
 #ifdef __amigaos4__
 #include <dos/obsolete.h>       /* dn_Task, dol_Task, fl_Task, ACTION_DIE */
@@ -71,7 +73,17 @@ typedef struct timerequest timereq_t;
 #define ACTION_SHUTDOWN 3000    /* OS4 (V51+): sostituisce ACTION_DIE */
 #endif
 
-#define HANDLER_VERSION "nfs-handler 1.1.2 (28.11.2026)"
+/* BUILD_NUM e BUILD_DATE dal Makefile (.buildnum, cresce a ogni modifica
+ * dei sorgenti dell'handler) */
+#ifndef BUILD_NUM
+#define BUILD_NUM 0
+#endif
+#ifndef BUILD_DATE
+#define BUILD_DATE "28.11.2026"
+#endif
+#define VSTR2(x) #x
+#define VSTR(x)  VSTR2(x)
+#define HANDLER_VERSION "nfs-handler 1.1.2 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */
@@ -203,7 +215,6 @@ static struct NLock       *locks;
 static LONG                numlocks;
 static struct NFile       *files;
 static LONG                numfiles;
-static LONG                gmt_offset_secs; /* da locale.library */
 static ULONG               rpc_calls;       /* RPC inviate (statistiche) */
 static ULONG               eclock_freq;
 
@@ -222,7 +233,7 @@ static BOOL                devnode_seen = TRUE;
 static BOOL                orphan_exit;
 
 /* opzioni */
-static char  *opt_server, *opt_export, *opt_volume, *opt_log;
+static char  *opt_server, *opt_export, *opt_volume, *opt_log, *opt_tz;
 static LONG   opt_uid = 65534, opt_gid = 65534, opt_timeout = 10, opt_rsize = 16384;
 static BOOL   opt_raw_charset;
 static BOOL   opt_case_sensitive;
@@ -621,13 +632,53 @@ static void rename_paths(const char *old, const char *new_)
 /* Conversione attributi -> FileInfoBlock                                   */
 /* ------------------------------------------------------------------------ */
 
-static void unix_to_datestamp(uint64_t usecs, struct DateStamp *ds)
+/* Ora NFS (UTC) -> DateStamp nell'ora locale, con l'ora legale in vigore
+ * in quella data (tz.c). Prima del 1978 -> 1978-01-01. */
+static void unix_to_datestamp(uint64_t secs, struct DateStamp *ds)
 {
-    LONG s = (LONG)usecs - gmt_offset_secs - AMIGA_EPOCH_OFFSET;
-    if ((int64_t)usecs - gmt_offset_secs < AMIGA_EPOCH_OFFSET) s = 0;
+    tz_time l = tz_utc_to_local((tz_time)secs) - AMIGA_EPOCH_OFFSET;
+    ULONG s = l < 0 ? 0 : (ULONG)l;
     ds->ds_Days   = s / 86400;
     ds->ds_Minute = (s % 86400) / 60;
     ds->ds_Tick   = (s % 60) * TICKS_PER_SECOND;
+}
+
+/* DateStamp (ora locale) -> secondi UTC dal 1970 */
+static tz_time datestamp_to_unix(const struct DateStamp *ds)
+{
+    tz_time l = (tz_time)ds->ds_Days * 86400 + ds->ds_Minute * 60 +
+                ds->ds_Tick / TICKS_PER_SECOND + AMIGA_EPOCH_OFFSET;
+    return tz_local_to_utc(l);
+}
+
+/* Fuso orario: opzione TZ, poi ENV:TZ, poi la piattaforma (OS4:
+ * timezone.library), infine locale.library senza ora legale. */
+static void tz_init(void)
+{
+    char buf[136], info[136];
+    const char *src = NULL;
+    if (opt_tz) {
+        if (tz_set(opt_tz)) src = "opzione TZ";
+        else plog("!! TZ=%s non valido, ignorato", opt_tz);
+    }
+    if (!src && GetVar((STRPTR)"TZ", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0) {
+        if (tz_set(buf)) src = "ENV:TZ";
+        else plog("!! ENV:TZ=%s non valido, ignorato", buf);
+    }
+    if (!src) {
+        int ok = plat_tz_string(buf, sizeof(buf), info, sizeof(info));
+        if (info[0]) plog("   %s", info);
+        if (ok) {
+            if (tz_set(buf)) src = "sistema";
+            else plog("!! fuso di sistema %s non valido, ignorato", buf);
+        }
+    }
+    if (!src) {
+        tz_set_fixed(plat_gmt_offset());
+        src = "locale.library, senza ora legale";
+    }
+    tz_describe(buf, sizeof(buf));
+    plog("   fuso orario: %s (%s)", buf, src);
 }
 
 static LONG unix_to_prot(uint32_t mode)
@@ -1511,7 +1562,11 @@ static void cb_open_stat(int err, struct nfs_context *n, void *data, void *priv)
         r->st.nfs_mode  = S_IFREG_ | mode;
         r->st.nfs_uid   = opt_uid;
         r->st.nfs_gid   = opt_gid;
-        r->st.nfs_mtime = time(NULL) + gmt_offset_secs;
+        {
+            struct DateStamp now;
+            DateStamp(&now);
+            r->st.nfs_mtime = (uint64_t)datestamp_to_unix(&now);
+        }
         r->oflags = O_CREAT | O_RDWR | (r->omode == OPEN_NEW ? O_TRUNC : 0) |
                     (opt_sync ? O_SYNC : 0);
         plog("   create %s", r->path);
@@ -2060,9 +2115,7 @@ static void cb_date_stat(int err, struct nfs_context *n, void *data, void *priv)
     struct timeval tv[2];
     (void)n; (void)data;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
-    tv[0].tv_sec  = r->ds.ds_Days * 86400 + r->ds.ds_Minute * 60 +
-                    r->ds.ds_Tick / TICKS_PER_SECOND + AMIGA_EPOCH_OFFSET +
-                    gmt_offset_secs;
+    tv[0].tv_sec  = (long)datestamp_to_unix(&r->ds);
     tv[0].tv_usec = 0;
     tv[1] = tv[0];
     if (nfs_utimes_async(nfs, r->path, tv, cb_simple, r))
@@ -2851,8 +2904,9 @@ static char *dupstr(const char *s) { return s ? strdup(s) : NULL; }
  * nell'icona della mountlist: un tooltype attivo prevale sulla Startup. */
 #define OPT_TEMPLATE "SERVER/A,EXPORT/A,VOLUME/K,UID/K/N,GID/K/N," \
                      "TIMEOUT/K/N,RSIZE/K/N,CHARSET/K,LOG/K,CASE/K," \
-                     "WSIZE/K/N,SYNC/K,UMASK/K,READONLY/S,PAR/K/N,NOTIFYPOLL/K/N"
-#define OPT_COUNT    16
+                     "WSIZE/K/N,SYNC/K,UMASK/K,READONLY/S,PAR/K/N,NOTIFYPOLL/K/N," \
+                     "TZ/K"
+#define OPT_COUNT    17
 
 static const char *icon_path;          /* icona letta (per il log) */
 static char        icon_args[512];     /* opzioni prese dall'icona */
@@ -3115,6 +3169,7 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
     /* puo' essere chiamata due volte (OS4: prima senza icona, vedi
      * handler_main): le copie precedenti si liberano */
     free(opt_server); free(opt_export); free(opt_volume); free(opt_log);
+    free(opt_tz);
     opt_server = dupstr((char *)a[0]);
     opt_export = dupstr((char *)a[1]);
     opt_volume = dupstr(a[2] ? (char *)a[2] : devname);
@@ -3124,6 +3179,7 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
     if (a[6]) opt_rsize   = *(LONG *)a[6];
     if (a[7]) opt_raw_charset = streqi((char *)a[7], "RAW");
     opt_log = dupstr((char *)a[8]);
+    opt_tz  = dupstr((char *)a[16]);
     if (a[9]) opt_case_sensitive = streqi((char *)a[9], "SENSITIVE");
     if (a[10]) opt_wsize = *(LONG *)a[10];
     if (a[11]) opt_sync = streqi((char *)a[11], "YES");
@@ -3332,8 +3388,8 @@ void handler_main(const struct HandlerStartup *hs)
     {
         BOOL vol_ok = early_volume || add_volume();
         if (vol_ok && !early_volume) plat_disk_event(TRUE);
-        gmt_offset_secs = plat_gmt_offset();
         plog("==== %s avviato ====", HANDLER_VERSION);
+        tz_init();
         plog("   device=%s volume=%s server=%s export=%s uid=%ld gid=%ld rsize=%ld",
              devname, opt_volume, opt_server, opt_export, opt_uid, opt_gid, opt_rsize);
         if (!vol_ok) plog("!! impossibile creare il volume %s", opt_volume);

@@ -180,6 +180,13 @@ mountlist di esempio in OS4/ e MOS/ lo fanno già).
                      prima di arrendersi con "Nessun disco" (Riprova ritenta)
   NOTIFYPOLL=4       secondi tra un controllo delle notifiche e l'altro
                      (0 = notifiche DOS disattivate)
+  TZ=regole          fuso orario come stringa POSIX TZ, ad es.
+                     TZ=CET-1CEST,M3.5.0,M10.5.0/3 (Europa centrale) o
+                     TZ=GMT0BST,M3.5.0/1,M10.5.0 (Regno Unito). Le ore del
+                     server sono UTC; l'handler le mostra in ora locale con
+                     l'ora legale di ogni data. Senza TZ usa ENV:TZ, poi il
+                     fuso di sistema (AmigaOS 4.1: timezone.library), poi il
+                     fuso di Locale senza ora legale. Il log dice quale usa.
   LOG=file           scrive un log di diagnosi (ogni pacchetto DOS, chiamate
                      NFS, tempi). Usa RAM:, non un volume di rete. Lento!
 
