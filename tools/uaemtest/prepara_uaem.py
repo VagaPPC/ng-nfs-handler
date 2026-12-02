@@ -21,6 +21,7 @@ List <volume>:uaem      (con l'opzione UAEMETA attiva, predefinita)
   d.txt        ----rw-d  data NFS (.uaem non valido, nel log "non valido")
   cartella     ---arwed  01-Gen-21 00:00:00   : una cartella   (Dir)
   fsdb         Dir
+  solo_accessori Dir   (vuota per l'Amiga)
   e NIENTE file .uaem, .uaem.tmp, _UAEFSDB.___ nell'elenco
 List <volume>:uaem/fsdb
   e1.txt       -s--rwe-  data NFS             : nota E-UAE
@@ -29,11 +30,6 @@ List <volume>:uaem/fsdb
 """
 
 T = 1704110400  # 2024-01-01 12:00:00 UTC
-
-
-def put(path, data=b""):
-    with open(path, "wb") as f:
-        f.write(data)
 
 
 def rec(valid, mode, aname, nname, comment):
@@ -45,6 +41,11 @@ def rec(valid, mode, aname, nname, comment):
     return r
 
 
+def put(path, data=b""):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -54,6 +55,9 @@ def main(argv):
         shutil.rmtree(base)
     os.makedirs(os.path.join(base, "fsdb"))
     os.makedirs(os.path.join(base, "cartella"))
+    os.makedirs(os.path.join(base, "solo_accessori"))
+    put(os.path.join(base, "solo_accessori", "fantasma.uaem"), b"----rwed 2021-01-01 00:00:00.00\n")
+    put(os.path.join(base, "solo_accessori", "_UAEFSDB.___"), rec(1, 0, "x", "x", "x"))
 
     for n in ("a.txt", "b.txt", "c.txt", "d.txt"):
         put(os.path.join(base, n), b"prova\n")

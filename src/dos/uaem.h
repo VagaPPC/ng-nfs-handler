@@ -36,6 +36,28 @@ int uaem_parse(const char *buf, long len, struct AMeta *m);
  * -> m (permessi e commento). 1 se trovato. */
 int fsdb_find(const unsigned char *buf, long len, const char *nname, struct AMeta *m);
 
+/* --- scrittura --- */
+
+/* Riga .uaem (con "\n" finale, come Amiberry) in out; ritorna la lunghezza.
+ * Commento: ASCII, i caratteri <32, >127, % \\ * ? " / | < > e un punto o
+ * spazio finale come %xx (come aname_to_nname di Amiberry). size >= 256. */
+int uaem_format(char *out, int size, const struct AMeta *m);
+
+/* Record di _UAEFSDB.___ (FSDB_RECSIZE byte). */
+void fsdb_record(unsigned char *rec, int valid, long prot, const char *aname,
+                 const char *nname, const char *comment);
+
+/* Posizione del record per nname (valid_only: solo record validi), -1 se
+ * non c'e'. */
+long fsdb_find_off(const unsigned char *buf, long len, const char *nname, int valid_only);
+
+/* Numero di record validi. */
+int fsdb_count_valid(const unsigned char *buf, long len);
+
+/* 1 se servono file accessori: commento, bit HSPA, oppure RWED diversi da
+ * ----rwed e (solo file) ----r-e- (regola di Amiberry piu' HSPA). */
+int meta_needed(const struct AMeta *m, int isdir);
+
 /* 1 se name e' un file accessorio da nascondere: *.uaem, *.uaem.tmp
  * (senza maiuscole/minuscole) o _UAEFSDB.___ */
 int meta_is_sidecar(const char *name);

@@ -75,6 +75,55 @@ int main(void)
                 bad++;
             }
     }
+    /* scrittura: formato e ritorno */
+    {
+        struct AMeta m, b;
+        char line[300];
+        int len;
+        memset(&m, 0, sizeof(m));
+        m.prot = 0xa5;                              /* h-p-r-e- */
+        m.days = 17727; m.mins = 840; m.ticks = 37 * 50 + 49;
+        strcpy(m.comment, "a%b*c\xe0 fine.");
+        len = uaem_format(line, sizeof(line), &m);
+        if (strcmp(line, "h-p-r-e- 2026-07-15 14:00:37.98 a%25b%2ac%e0 fine%2e\n") ||
+            len != (int)strlen(line)) { printf("ERRORE formato: %s", line); bad++; }
+        else printf("ok   formato %s", line);
+        if (!uaem_parse(line, len, &b) || b.prot != m.prot || b.days != m.days ||
+            b.mins != m.mins || b.ticks != m.ticks || strcmp(b.comment, m.comment)) {
+            printf("ERRORE ritorno\n"); bad++;
+        } else printf("ok   ritorno\n");
+        m.comment[0] = 0; m.prot = 0;
+        len = uaem_format(line, sizeof(line), &m);
+        if (strcmp(line, "----rwed 2026-07-15 14:00:37.98\n")) { printf("ERRORE senza commento: %s", line); bad++; }
+    }
+    {
+        static const struct { long prot; const char *c; int dir, need; } t[] = {
+            { 0x00, "", 0, 0 }, { 0x05, "", 0, 0 }, { 0x05, "", 1, 1 }, { 0x00, "x", 0, 1 },
+            { 0x10, "", 0, 1 }, { 0x01, "", 0, 1 }, { 0x02, "", 0, 1 }, { 0x0f, "", 0, 1 },
+            { 0x40, "", 1, 1 }, { 0, NULL, 0, 0 } };
+        int i;
+        for (i = 0; t[i].c; i++) {
+            struct AMeta m;
+            memset(&m, 0, sizeof(m));
+            m.prot = t[i].prot;
+            strcpy(m.comment, t[i].c);
+            if (meta_needed(&m, t[i].dir) != t[i].need) {
+                printf("ERRORE needed %02lx '%s' dir=%d\n", t[i].prot, t[i].c, t[i].dir); bad++;
+            }
+        }
+    }
+    {
+        unsigned char db[FSDB_RECSIZE * 2];
+        struct AMeta m;
+        fsdb_record(db, 0, 0x11, "x", "x", "vecchio");
+        fsdb_record(db + FSDB_RECSIZE, 1, 0x40000041L, "Caf\xe9", "Caf\xc3\xa9", "nota");
+        if (fsdb_find_off(db, sizeof(db), "x", 1) != -1 || fsdb_find_off(db, sizeof(db), "x", 0) != 0 ||
+            fsdb_count_valid(db, sizeof(db)) != 1 ||
+            !fsdb_find(db, sizeof(db), "Caf\xc3\xa9", &m) || m.prot != 0x40000041L ||
+            strcmp(m.comment, "nota") || strcmp((char *)db + FSDB_RECSIZE + 5, "Caf\xe9")) {
+            printf("ERRORE record\n"); bad++;
+        } else printf("ok   record\n");
+    }
     printf("%d errori\n", bad);
     return bad != 0;
 }

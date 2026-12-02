@@ -112,14 +112,10 @@ int uaem_parse(const char *buf, long len, struct AMeta *m)
 
 int fsdb_find(const unsigned char *buf, long len, const char *nname, struct AMeta *m)
 {
-    long off;
-    for (off = 0; off + FSDB_RECSIZE <= len; off += FSDB_RECSIZE) {
+    long off = fsdb_find_off(buf, len, nname, 1);
+    if (off >= 0) {
         const unsigned char *r = buf + off;
-        const char *nn = (const char *)r + 5 + 257;
         int i;
-        if (!r[0]) continue;
-        for (i = 0; i < 256 && nn[i] && nn[i] == nname[i]; i++) ;
-        if (i >= 256 || nn[i] != nname[i]) continue;
         m->has  = AM_PROT | AM_COMMENT;
         m->prot = (long)(((unsigned long)r[1] << 24) | ((unsigned long)r[2] << 16) |
                          ((unsigned long)r[3] << 8) | r[4]);
@@ -129,4 +125,111 @@ int fsdb_find(const unsigned char *buf, long len, const char *nname, struct AMet
         return 1;
     }
     return 0;
+}
+
+/* ------------------------------------------------------------- scrittura */
+
+static void civil(long days1978, long *y, long *m, long *d)
+{
+    long z = days1978 + 2922 + 719468, era, doe, yoe, doy, mp;
+    era = z / 146097;
+    doe = z - era * 146097;
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    *d = doy - (153 * mp + 2) / 5 + 1;
+    *m = mp < 10 ? mp + 3 : mp - 9;
+    *y = yoe + era * 400 + (*m <= 2);
+}
+
+static char *put_n(char *o, long v, int digits)
+{
+    int i;
+    for (i = digits - 1; i >= 0; i--) { o[i] = (char)('0' + v % 10); v /= 10; }
+    return o + digits;
+}
+
+int uaem_format(char *out, int size, const struct AMeta *m)
+{
+    static const char letters[8] = { 'h', 's', 'p', 'a', 'r', 'w', 'e', 'd' };
+    static const char hex[] = "0123456789abcdef";
+    static const char evil[] = "%\\*?\"/|<>";
+    char *o = out, *end = out + size - 1;
+    long y, mo, d, sec;
+    int i, n;
+
+    for (i = 0; i < 8; i++) {
+        int bit = (m->prot >> (7 - i)) & 1;
+        if (i >= 4) bit = !bit;                     /* RWED: lettera = concesso */
+        *o++ = bit ? letters[i] : '-';
+    }
+    *o++ = ' ';
+    civil(m->days, &y, &mo, &d);
+    o = put_n(o, y, 4); *o++ = '-'; o = put_n(o, mo, 2); *o++ = '-'; o = put_n(o, d, 2);
+    *o++ = ' ';
+    sec = m->ticks / 50;
+    o = put_n(o, m->mins / 60, 2); *o++ = ':'; o = put_n(o, m->mins % 60, 2); *o++ = ':';
+    o = put_n(o, sec, 2); *o++ = '.'; o = put_n(o, (m->ticks % 50) * 2, 2);
+    n = slen(m->comment);
+    if (n) {
+        *o++ = ' ';
+        for (i = 0; i < n && o + 3 < end; i++) {
+            unsigned char c = (unsigned char)m->comment[i];
+            int esc = c < 32 || c > 127 || (i == n - 1 && (c == '.' || c == ' '));
+            const char *e;
+            for (e = evil; *e && !esc; e++) if (*e == (char)c) esc = 1;
+            if (esc) { *o++ = '%'; *o++ = hex[c >> 4]; *o++ = hex[c & 15]; }
+            else *o++ = (char)c;
+        }
+    }
+    *o++ = '\n';
+    *o = 0;
+    return (int)(o - out);
+}
+
+static void fld(unsigned char *d, const char *s, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) d[i] = 0;
+    for (i = 0; i < n - 1 && s[i]; i++) d[i] = (unsigned char)s[i];
+}
+
+void fsdb_record(unsigned char *rec, int valid, long prot, const char *aname,
+                 const char *nname, const char *comment)
+{
+    rec[0] = (unsigned char)(valid != 0);
+    rec[1] = (unsigned char)(prot >> 24); rec[2] = (unsigned char)(prot >> 16);
+    rec[3] = (unsigned char)(prot >> 8);  rec[4] = (unsigned char)prot;
+    fld(rec + 5, aname, 257);
+    fld(rec + 5 + 257, nname, 257);
+    fld(rec + 5 + 2 * 257, comment, 81);
+}
+
+long fsdb_find_off(const unsigned char *buf, long len, const char *nname, int valid_only)
+{
+    long off;
+    for (off = 0; off + FSDB_RECSIZE <= len; off += FSDB_RECSIZE) {
+        const char *nn = (const char *)buf + off + 5 + 257;
+        int i;
+        if (valid_only && !buf[off]) continue;
+        for (i = 0; i < 256 && nn[i] && nn[i] == nname[i]; i++) ;
+        if (i < 256 && nn[i] == nname[i]) return off;
+    }
+    return -1;
+}
+
+int fsdb_count_valid(const unsigned char *buf, long len)
+{
+    long off;
+    int n = 0;
+    for (off = 0; off + FSDB_RECSIZE <= len; off += FSDB_RECSIZE) n += buf[off] != 0;
+    return n;
+}
+
+int meta_needed(const struct AMeta *m, int isdir)
+{
+    long allowed = ~m->prot & 0x0f;                 /* RWED concessi */
+    if (m->comment[0] || (m->prot & 0xf0)) return 1;
+    if (allowed == 0x0f) return 0;                  /* ----rwed */
+    return isdir || allowed != 0x0a;                /* ----r-e- solo per i file */
 }

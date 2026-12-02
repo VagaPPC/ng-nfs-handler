@@ -1,0 +1,23 @@
+; Prove di scrittura dei metadati Amiga (NG-nfs-handler, UAEMETA).
+; Prima, sul server:  python3 prepara_uaem.py /exp/amigatest
+; Poi qui:            Execute scrittura.amiga
+; Infine, sul server: python3 mostra_uaem.py /exp/amigatest/uaem
+; SetDate usa i nomi dei mesi della lingua del sistema (qui italiano).
+Protect amigatest:uaem/d.txt s ADD
+FileNote amigatest:uaem/b.txt "nota nuova"
+SetDate amigatest:uaem/a.txt 10-Ago-25 08:00:00
+Protect amigatest:uaem/c.txt rwed
+FileNote amigatest:uaem/c.txt ""
+Echo >>amigatest:uaem/a.txt "riga in piu"
+Rename amigatest:uaem/a.txt amigatest:uaem/cartella/a2.txt
+Delete amigatest:uaem/b.txt FORCE
+Delete amigatest:uaem/solo_accessori
+List amigatest:uaem ALL
+Echo "Ora deve dare errore (protetto dalla cancellazione):"
+FailAt 21
+Protect amigatest:uaem/d.txt d SUB
+Delete amigatest:uaem/d.txt
+Echo >amigatest:uaem/d.txt "sovrascritto?"
+FailAt 10
+Echo "Ora deve dare errore (nome non valido), ultima prova:"
+Echo >amigatest:uaem/prova.uaem "x"

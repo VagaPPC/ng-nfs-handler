@@ -118,6 +118,7 @@ struct NFile {
     BOOL               dirty;       /* scritto e non ancora committato */
     BOOL               modified;    /* scritto dall'apertura (per i notify) */
     int                oflags;      /* per riaprire dopo una riconnessione */
+    BOOL               created;     /* creato da questa apertura (niente metadati) */
     uint64_t           pos;
     struct nfs_stat_64 st;
 };
@@ -174,6 +175,9 @@ struct Req {
     int               mnext;        /* prossima voce di dm->e da leggere */
     char             *mobj;         /* oggetto singolo: percorso */
     struct AMeta      meta;         /* oggetto singolo: risultato */
+    struct MWrite    *mw;           /* scrittura dei metadati */
+    char            **mlist;        /* DELETE di cartella: accessori da togliere */
+    int               mlist_n, mlist_i;
     /* misure (solo con LOG=) */
     ULONG             m_rpc0;       /* contatore RPC alla partenza */
     uint64_t          m_t0;         /* EClock alla partenza */
@@ -508,8 +512,8 @@ static char *resolve_path(struct NLock *base, const char *name, LONG *errp)
             if (amiga_to_utf8(p, n, comp, sizeof(comp)) < 0) {
                 *errp = ERROR_INVALID_COMPONENT_NAME; return NULL;
             }
-            if (hidden_name(comp)) {    /* file accessori (UAEMETA): invisibili */
-                *errp = ERROR_OBJECT_NOT_FOUND; return NULL;
+            if (hidden_name(comp)) {    /* file accessori (UAEMETA): nomi riservati */
+                *errp = ERROR_INVALID_COMPONENT_NAME; return NULL;
             }
             len = strlen(buf);
             if (len + 1 + (int)strlen(comp) >= MAXPATH) {
@@ -873,12 +877,18 @@ static void dm_fetch_next(struct Req *r)
 }
 
 static void meta_obj_fsdb(struct Req *r);
+static void mw_got(struct Req *r, int idx, int err, UBYTE **buf, long len);
 
 static void mf_done(struct MFetch *f, int err)
 {
     struct Req *r = f->r;
     int idx = f->idx;
     r->mwait--;
+    if (idx <= -5) {                    /* letture di meta_write */
+        mw_got(r, idx, err, &f->buf, f->len);
+        free(f->buf); free(f->name); free(f);
+        return;
+    }
     if (idx >= 0) {
         struct MEnt *me = &r->dm->e[idx];
         if (err || !uaem_parse((char *)f->buf, f->len, &me->m)) {
@@ -1368,6 +1378,337 @@ static void cb_exd_opendir(int err, struct nfs_context *n, void *data, void *pri
 }
 #endif
 
+/* --- scrittura dei metadati ----------------------------------------------
+ * meta_write(r, op, path, st, cont): legge in parallelo "path.uaem",
+ * _UAEFSDB.___ della cartella (e gli attributi, se st e' NULL), calcola i
+ * nuovi valori, poi:
+ *   - .uaem: se servono (meta_needed) scritto in "path.uaem.tmp" e
+ *     rinominato (come Amiberry), altrimenti cancellato;
+ *   - _UAEFSDB.___: record del nome aggiornato sul posto, aggiunto in fondo
+ *     o (file nuovo) creato; se non serve piu' segnato non valido, e il file
+ *     cancellato quando non resta nessun record valido (come E-UAE).
+ * Alla fine cont(r, err). Con UAEMETA=NO cont subito.
+ * ------------------------------------------------------------------------ */
+
+enum { MW_PROT, MW_COMMENT, MW_DATE, MW_CLOSE, MW_DELETE, MW_SET };
+
+struct MWrite {
+    int    op;
+    char  *path, *parent;
+    BOOL   isdir;
+    BOOL   have_st;
+    struct nfs_stat_64 st;
+    LONG   prot;                    /* MW_PROT */
+    char   comment[80];             /* MW_COMMENT */
+    struct DateStamp ds;            /* MW_DATE */
+    struct AMeta cur;               /* .uaem attuale (cur.has = valido) */
+    BOOL   have_uaem;               /* esiste un .uaem (anche non valido) */
+    UBYTE *fsdb;                    /* _UAEFSDB.___ attuale */
+    long   fsdblen;
+    BOOL   have_fsdb;
+    struct AMeta nw;                /* risultato (MW_SET: valori da scrivere) */
+    BOOL   had;                     /* l'oggetto aveva metadati (MW_DELETE) */
+    BOOL   need;
+    long   recoff;                  /* record del nome in fsdb, -1 nessuno */
+    char   line[300];
+    int    linelen;
+    UBYTE  rec[FSDB_RECSIZE];
+    struct nfsfh *fh;
+    const UBYTE *wbuf;              /* scrittura in corso */
+    long   wlen, woff;
+    int    step;
+    int    err;
+    BOOL   finished;                /* cont gia' chiamata */
+    void (*cont)(struct Req *, int);
+};
+
+static void mw_free(struct MWrite *w)
+{
+    if (!w) return;
+    free(w->path); free(w->parent); free(w->fsdb); free(w);
+}
+
+static void mw_step(struct Req *r);
+
+static void mw_fail(struct Req *r, int err)
+{
+    if (!r->mw->err) r->mw->err = err;
+    plog("!! metadati %s: %s", r->mw->path, mini_errstr(-err));
+    r->mw->step = 99;                   /* niente altri passi */
+    mw_step(r);
+}
+
+/* callback delle operazioni semplici (rename, unlink): ENOENT non conta */
+static void cb_mw_simple(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n; (void)data;
+    if (err && err != -2) { mw_fail(r, err); return; }
+    mw_step(r);
+}
+
+static void cb_mw_closed(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n; (void)data;
+    if (err) { mw_fail(r, err); return; }
+    mw_step(r);
+}
+
+static void cb_mw_wrote(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    struct MWrite *w = r->mw;
+    struct nfsfh *fh = w->fh;
+    (void)n; (void)data;
+    w->fh = NULL;
+    if (err >= 0 && err != w->wlen) err = -28;             /* ENOSPC */
+    if (err < 0) {
+        if (!nfs_destroying) nfs_close_async(nfs, fh, cb_ignore, NULL);
+        mw_fail(r, err);
+        return;
+    }
+    if (nfs_destroying || nfs_close_async(nfs, fh, cb_mw_closed, r)) mw_fail(r, -5);
+}
+
+static void cb_mw_open(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    struct MWrite *w = r->mw;
+    (void)n;
+    if (err) { mw_fail(r, err); return; }
+    w->fh = data;
+    if (nfs_pwrite_async(nfs, w->fh, (void *)w->wbuf, w->wlen, w->woff, cb_mw_wrote, r)) {
+        nfs_close_async(nfs, w->fh, cb_ignore, NULL);
+        w->fh = NULL;
+        mw_fail(r, -5);
+    }
+}
+
+/* scrive len byte di buf a off in path (O_CREAT se create, O_TRUNC se trunc) */
+static void mw_put(struct Req *r, char *path, const UBYTE *buf, long len, long off,
+                   BOOL create, BOOL trunc)
+{
+    struct MWrite *w = r->mw;
+    int fl = O_WRONLY | (create ? O_CREAT : 0) | (trunc ? O_TRUNC : 0);
+    w->wbuf = buf; w->wlen = len; w->woff = off;
+    if (!path) { mw_fail(r, -12); return; }
+    if (nfs_destroying || nfs_open2_async(nfs, path, fl, 0666 & ~opt_umask, cb_mw_open, r))
+        mw_fail(r, -5);
+    free(path);
+}
+
+static void cb_mw_stat(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n;
+    r->mwait--;
+    if (!err) { r->mw->st = *(struct nfs_stat_64 *)data; r->mw->have_st = TRUE; }
+    if (r->mwait == 0) mw_step(r);
+}
+
+/* risultati delle letture (da mf_done) */
+static void mw_got(struct Req *r, int idx, int err, UBYTE **buf, long len)
+{
+    struct MWrite *w = r->mw;
+    if (!err && idx == -5) {
+        w->have_uaem = TRUE;
+        if (!uaem_parse((char *)*buf, len, &w->cur)) w->cur.has = 0;
+    } else if (!err && idx == -6) {
+        w->fsdb = *buf; *buf = NULL;
+        w->fsdblen = len;
+        w->have_fsdb = TRUE;
+    }
+    if (r->mwait == 0) mw_step(r);
+}
+
+/* valori nuovi e se servono i file accessori */
+static void mw_compute(struct MWrite *w)
+{
+    struct AMeta b;
+    struct DateStamp ds;
+    const char *base = base_name(w->path);
+    long off = w->have_fsdb ? fsdb_find_off(w->fsdb, w->fsdblen, base, 1) : -1;
+
+    memset(&b, 0, sizeof(b));
+    if (w->have_uaem && w->cur.has) {
+        b = w->cur;                     /* permessi, data, commento */
+        w->had = TRUE;
+    } else {
+        if (off >= 0) {
+            fsdb_find(w->fsdb, w->fsdblen, base, &b);
+            w->had = TRUE;
+        } else {
+            b.prot = w->have_st && stat_type(&w->st) != NF3DIR ? unix_to_prot(w->st.nfs_mode) : 0;
+        }
+        b.has = AM_PROT | AM_COMMENT;
+        if (w->have_st) {
+            unix_to_datestamp(w->st.nfs_mtime, &ds);
+            b.days = ds.ds_Days; b.mins = ds.ds_Minute; b.ticks = ds.ds_Tick;
+            b.has |= AM_DATE;
+        }
+    }
+    b.prot &= 0xff;                     /* .uaem: solo 8 bit */
+    switch (w->op) {
+    case MW_PROT:    b.prot = w->prot & 0xff; break;
+    case MW_COMMENT: strcpy(b.comment, w->comment); break;
+    case MW_DATE:
+        b.days = w->ds.ds_Days; b.mins = w->ds.ds_Minute; b.ticks = w->ds.ds_Tick;
+        b.has |= AM_DATE;
+        break;
+    case MW_CLOSE:
+        DateStamp(&ds);
+        b.prot &= ~FIBF_ARCHIVE;        /* come FFS: modificato = da archiviare */
+        b.days = ds.ds_Days; b.mins = ds.ds_Minute; b.ticks = ds.ds_Tick;
+        b.has |= AM_DATE;
+        break;
+    case MW_SET: {                      /* RENAME: valori del vecchio nome */
+        struct AMeta s = w->nw;
+        if (!(s.has & AM_DATE) && (b.has & AM_DATE)) {
+            s.days = b.days; s.mins = b.mins; s.ticks = b.ticks;
+            s.has |= AM_DATE;
+        }
+        b = s;
+        break;
+    }
+    }
+    if (!(b.has & AM_DATE)) {           /* data sconosciuta: adesso */
+        DateStamp(&ds);
+        b.days = ds.ds_Days; b.mins = ds.ds_Minute; b.ticks = ds.ds_Tick;
+    }
+    w->nw = b;                          /* MW_DELETE: per spostarli (RENAME) */
+    w->need = w->op != MW_DELETE && meta_needed(&b, w->isdir);
+    /* record da aggiornare: quello valido, altrimenti uno annullato dello
+     * stesso nome (come E-UAE, che li riusa) */
+    w->recoff = off >= 0 ? off : w->have_fsdb ? fsdb_find_off(w->fsdb, w->fsdblen, base, 0) : -1;
+    if (w->need) {
+        char aname[257];
+        w->linelen = uaem_format(w->line, sizeof(w->line), &b);
+        utf8_to_amiga(base, aname, sizeof(aname));
+        fsdb_record(w->rec, 1, b.prot, aname, base, b.comment);
+    }
+}
+
+static void mw_step(struct Req *r)
+{
+    struct MWrite *w = r->mw;
+    char *p;
+
+    switch (w->step++) {
+    case 0:                             /* letture in parallelo */
+        w->isdir = FALSE;
+        r->mwait = 0;
+        mf_start(r, uaem_path(w->path, NULL), -5, UAEM_MAX, NULL);
+        mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+        if (!w->have_st && w->op != MW_DELETE && !nfs_destroying &&
+            !nfs_stat64_async(nfs, w->path, cb_mw_stat, r)) r->mwait++;
+        if (r->mwait) return;
+        /* fallthrough */
+    case 1:
+        w->step = 2;
+        if (w->have_st) w->isdir = stat_type(&w->st) == NF3DIR;
+        mw_compute(w);
+        /* chiusura di un file senza metadati: niente da fare */
+        if ((w->op == MW_CLOSE || w->op == MW_DATE) && !w->had && !w->need && !w->have_uaem) {
+            w->step = 99;
+            mw_step(r);
+            return;
+        }
+        /* fallthrough */
+    case 2:                             /* .uaem: scrittura o cancellazione */
+        w->step = 3;
+        if (w->need) {
+            p = uaem_path(w->path, NULL);
+            if (p) { char *t = malloc(strlen(p) + 5); if (t) { strcpy(t, p); strcat(t, ".tmp"); } free(p); p = t; }
+            mw_put(r, p, (UBYTE *)w->line, w->linelen, 0, TRUE, TRUE);
+            return;
+        }
+        if (w->have_uaem) {
+            p = uaem_path(w->path, NULL);
+            if (!p || nfs_destroying || nfs_unlink_async(nfs, p, cb_mw_simple, r)) { free(p); mw_fail(r, -5); return; }
+            free(p);
+            return;
+        }
+        /* fallthrough */
+    case 3:                             /* .uaem.tmp -> .uaem */
+        w->step = 4;
+        if (w->need) {
+            char *dst = uaem_path(w->path, NULL);
+            p = dst ? malloc(strlen(dst) + 5) : NULL;
+            if (p) { strcpy(p, dst); strcat(p, ".tmp"); }
+            if (!p || nfs_destroying || nfs_rename_async(nfs, p, dst, cb_mw_simple, r)) {
+                free(p); free(dst); mw_fail(r, -5); return;
+            }
+            free(p); free(dst);
+            return;
+        }
+        /* fallthrough */
+    case 4:                             /* _UAEFSDB.___ */
+        w->step = 5;
+        if (w->need) {
+            long off = w->recoff >= 0 ? w->recoff
+                     : w->have_fsdb ? (w->fsdblen / FSDB_RECSIZE) * FSDB_RECSIZE : 0;
+            mw_put(r, join_path(w->parent, FSDB_NAME), w->rec, FSDB_RECSIZE, off,
+                   !w->have_fsdb, FALSE);
+            return;
+        }
+        if (w->recoff >= 0 && w->fsdb[w->recoff]) {
+            static const UBYTE zero = 0;
+            w->fsdb[w->recoff] = 0;     /* record non piu' valido */
+            mw_put(r, join_path(w->parent, FSDB_NAME), &zero, 1, w->recoff, FALSE, FALSE);
+            return;
+        }
+        /* fallthrough */
+    case 5:                             /* nessun record valido: via il file */
+        w->step = 6;
+        if (!w->need && w->recoff >= 0 && !fsdb_count_valid(w->fsdb, w->fsdblen)) {
+            p = join_path(w->parent, FSDB_NAME);
+            if (!p || nfs_destroying || nfs_unlink_async(nfs, p, cb_mw_simple, r)) { free(p); mw_fail(r, -5); return; }
+            free(p);
+            return;
+        }
+        /* fallthrough */
+    default:
+        dm_forget(w->parent);
+        if (!w->finished) {             /* una sola volta */
+            void (*cont)(struct Req *, int) = w->cont;
+            int err = w->err;
+            w->finished = TRUE;
+            if (w->need || w->had)
+                plog("   meta %s: %s%s", w->path, w->need ? "scritti" : "tolti",
+                     err ? " (errore)" : "");
+            cont(r, err);
+        }
+        return;
+    }
+}
+
+/* Prepara r->mw per path (st: attributi gia' noti, o NULL). */
+static struct MWrite *mw_new(struct Req *r, int op, const char *path,
+                             const struct nfs_stat_64 *st)
+{
+    struct MWrite *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->op = op;
+    w->path = strdup(path);
+    w->parent = parent_path(path);
+    if (!w->path || !w->parent) { mw_free(w); return NULL; }
+    if (st) { w->st = *st; w->have_st = TRUE; }
+    mw_free(r->mw);
+    r->mw = w;
+    return w;
+}
+
+static void mw_run(struct Req *r, void (*cont)(struct Req *, int))
+{
+    if (!opt_meta) { cont(r, 0); return; }
+    if (!r->mw) { cont(r, -12); return; }
+    if (!strcmp(r->mw->path, "/")) { cont(r, 0); return; }
+    r->mw->cont = cont;
+    r->mw->step = 0;
+    mw_step(r);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Richieste asincrone                                                      */
 /* ------------------------------------------------------------------------ */
@@ -1458,6 +1799,12 @@ static void end_req(struct Req *r, LONG res1, LONG res2)
     free(r->path);
     free(r->mobj);
     dm_unref(r->dm);
+    mw_free(r->mw);
+    if (r->mlist) {
+        int i;
+        for (i = 0; i < r->mlist_n; i++) free(r->mlist[i]);
+        free(r->mlist);
+    }
     free(r);
     active_reqs--;
 }
@@ -1978,12 +2325,25 @@ static void cb_open(int err, struct nfs_context *n, void *data, void *priv)
     f->st   = r->st;
     if (r->oflags & O_TRUNC) f->st.nfs_size = 0;
     f->oflags = r->oflags & ~(O_CREAT | O_TRUNC | O_EXCL);
-    if (r->oflags & O_CREAT) { nc_note(f->path, TRUE); notify_touch(f->path); }
+    if (r->oflags & O_CREAT) { nc_note(f->path, TRUE); notify_touch(f->path); f->created = TRUE; }
     f->next = files; files = f; numfiles++;
     r->fh->fh_Arg1 = (LONG)f;
     f->pubfh = r->fh;
     if (r->freelock) free_lock(LOCK(r->freelock));
     end_req(r, DOSTRUE, 0);
+}
+
+/* file che esiste gia' (r->st); MODE_NEWFILE: r->meta letto */
+static void open_existing(struct Req *r)
+{
+    if (r->omode == OPEN_NEW && (r->meta.has & AM_PROT) && (r->meta.prot & FIBF_DELETE)) {
+        end_req(r, DOSFALSE, ERROR_DELETE_PROTECTED);
+        return;
+    }
+    r->oflags = opt_readonly ? O_RDONLY
+              : O_RDWR | (r->omode == OPEN_NEW ? O_TRUNC : 0) | (opt_sync ? O_SYNC : 0);
+    if (nfs_open2_async(nfs, r->path, r->oflags, 0, cb_open, r))
+        end_req(r, DOSFALSE, ERROR_NO_DISK);
 }
 
 static void cb_open_stat(int err, struct nfs_context *n, void *data, void *priv)
@@ -2028,10 +2388,8 @@ static void cb_open_stat(int err, struct nfs_context *n, void *data, void *priv)
         return;
     }
     r->st = *st;
-    r->oflags = opt_readonly ? O_RDONLY
-              : O_RDWR | (r->omode == OPEN_NEW ? O_TRUNC : 0) | (opt_sync ? O_SYNC : 0);
-    if (nfs_open2_async(nfs, r->path, r->oflags, 0, cb_open, r))
-        end_req(r, DOSFALSE, ERROR_NO_DISK);
+    if (r->omode == OPEN_NEW) meta_object(r, r->path, open_existing);
+    else open_existing(r);
 }
 
 static void start_open(struct DosPacket *pkt, struct FileHandle *fh, char *path,
@@ -2365,11 +2723,83 @@ static void cb_simple(int err, struct nfs_context *n, void *data, void *priv)
     end_req(r, err ? DOSFALSE : DOSTRUE, err ? map_err_op(err, ERROR_WRITE_PROTECTED) : 0);
 }
 
+/* fine di un'operazione dopo i metadati (PROTECT, COMMENT, DATE) */
+static void meta_done(struct Req *r, int err)
+{
+    if (!err && r->path) notify_touch(r->path);
+    end_req(r, err ? DOSFALSE : DOSTRUE, err ? map_err_op(err, ERROR_WRITE_PROTECTED) : 0);
+}
+
+/* l'operazione principale e' riuscita: un errore sui metadati e' solo nel log */
+static void meta_done_ok(struct Req *r, int err)
+{
+    (void)err;
+    end_req(r, DOSTRUE, 0);
+}
+
+static void cb_delete_done(int err, struct nfs_context *n, void *data, void *priv);
+
+/* DELETE di una cartella che contiene solo file accessori: si tolgono, poi
+ * di nuovo rmdir (come Amiberry) */
+static void cb_rmdir_unlinked(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n; (void)data;
+    if (err && err != -2) { end_req(r, DOSFALSE, map_err_op(err, ERROR_DELETE_PROTECTED)); return; }
+    if (r->mlist_i < r->mlist_n) {
+        char *p = join_path(r->path, r->mlist[r->mlist_i++]);
+        if (!p || nfs_unlink_async(nfs, p, cb_rmdir_unlinked, r)) {
+            free(p);
+            end_req(r, DOSFALSE, ERROR_NO_DISK);
+            return;
+        }
+        free(p);
+        return;
+    }
+    r->ival = 1;                        /* secondo rmdir: niente altri giri */
+    if (nfs_rmdir_async(nfs, r->path, cb_delete_done, r))
+        end_req(r, DOSFALSE, ERROR_NO_DISK);
+}
+
+static void cb_rmdir_scan(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    struct nfsdir *d = data;
+    struct nfsdirent *e;
+    int cnt = 0;
+    BOOL other = FALSE;
+    (void)n;
+    if (err) { end_req(r, DOSFALSE, ERROR_DIRECTORY_NOT_EMPTY); return; }
+    while ((e = nfs_readdir(nfs, d))) {
+        if (!strcmp(e->name, ".") || !strcmp(e->name, "..")) continue;
+        if (!meta_is_sidecar(e->name)) { other = TRUE; break; }
+        cnt++;
+    }
+    if (!other && cnt && (r->mlist = calloc(cnt, sizeof(char *)))) {
+        nfs_rewinddir(nfs, d);
+        while ((e = nfs_readdir(nfs, d)) && r->mlist_n < cnt)
+            if (strcmp(e->name, ".") && strcmp(e->name, "..") &&
+                !(r->mlist[r->mlist_n++] = strdup(e->name))) { other = TRUE; break; }
+    }
+    nfs_closedir(nfs, d);
+    if (other || !cnt || !r->mlist) { end_req(r, DOSFALSE, ERROR_DIRECTORY_NOT_EMPTY); return; }
+    plog("   delete %s: %ld file accessori", r->path, (long)cnt);
+    cb_rmdir_unlinked(0, nfs, NULL, r);
+}
+
 static void cb_delete_done(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
     (void)n; (void)data;
+    if (err == -66 /* ENOTEMPTY, vedi map_err */ && opt_meta && !r->ival && stat_type(&r->st) == NF3DIR) {
+        if (!nfs_opendir_async(nfs, r->path, cb_rmdir_scan, r)) return;
+    }
     if (!err) { nc_drop_tree(r->path); nc_note(r->path, FALSE); notify_touch(r->path); }
+    if (!err && opt_meta) {             /* via anche i suoi file accessori */
+        mw_new(r, MW_DELETE, r->path, NULL);
+        mw_run(r, meta_done_ok);
+        return;
+    }
     end_req(r, err ? DOSFALSE : DOSTRUE, err ? map_err_op(err, ERROR_DELETE_PROTECTED) : 0);
 }
 
@@ -2405,6 +2835,14 @@ static void cb_end(int err, struct nfs_context *n, void *data, void *priv)
     (void)n; (void)data;
     if (err) plog("!! close/commit %s: %s", r->file->path, mini_errstr(-err));
     if (r->file->modified) notify_touch(r->file->path);
+    if (!err && opt_meta && r->file->modified && !r->file->created) {
+        /* file modificato: data nuova e bit A azzerato nei metadati */
+        mw_new(r, MW_CLOSE, r->file->path, NULL);
+        free_file(r->file);
+        r->file = NULL;
+        mw_run(r, meta_done_ok);
+        return;
+    }
     free_file(r->file);
     end_req(r, err ? DOSFALSE : DOSTRUE, err ? map_err(err) : 0);
 }
@@ -2425,6 +2863,24 @@ static void cb_flush(int err, struct nfs_context *n, void *data, void *priv)
 }
 
 /* --- DELETE_OBJECT --- */
+
+/* Bit D tolto nei metadati (.uaem / _UAEFSDB.___): l'oggetto non si
+ * cancella ne' si sovrascrive, come con FFS e Amiberry. Senza metadati il
+ * D segue solo il permesso Unix e decide il server. */
+static BOOL meta_delete_protected(const struct Req *r)
+{
+    return (r->meta.has & AM_PROT) && (r->meta.prot & FIBF_DELETE);
+}
+
+static void del_checked(struct Req *r)
+{
+    if (meta_delete_protected(r)) { end_req(r, DOSFALSE, ERROR_DELETE_PROTECTED); return; }
+    plog("   delete %s", r->path);
+    if ((stat_type(&r->st) == NF3DIR ? nfs_rmdir_async(nfs, r->path, cb_delete_done, r)
+                                     : nfs_unlink_async(nfs, r->path, cb_delete_done, r)))
+        end_req(r, DOSFALSE, ERROR_NO_DISK);
+}
+
 static void cb_del_stat(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
@@ -2432,10 +2888,8 @@ static void cb_del_stat(int err, struct nfs_context *n, void *data, void *priv)
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     if (!strcmp(r->path, "/")) { end_req(r, DOSFALSE, ERROR_OBJECT_WRONG_TYPE); return; }
     if (path_in_use(r->path)) { end_req(r, DOSFALSE, ERROR_OBJECT_IN_USE); return; }
-    plog("   delete %s", r->path);
-    if ((stat_type(data) == NF3DIR ? nfs_rmdir_async(nfs, r->path, cb_delete_done, r)
-                                   : nfs_unlink_async(nfs, r->path, cb_delete_done, r)))
-        end_req(r, DOSFALSE, ERROR_NO_DISK);
+    r->st = *(struct nfs_stat_64 *)data;
+    meta_object(r, r->path, del_checked);
 }
 
 /* --- CREATE_DIR --- */
@@ -2468,6 +2922,18 @@ static void cb_mkdir_stat(int err, struct nfs_context *n, void *data, void *priv
 }
 
 /* --- RENAME_OBJECT: risolve sorgente, poi destinazione --- */
+
+/* tolti i metadati del vecchio nome: si riscrivono per il nuovo */
+static void rename_meta_out(struct Req *r, int err)
+{
+    struct AMeta m;
+    if (err || !r->mw || !r->mw->had) { end_req(r, DOSTRUE, 0); return; }
+    m = r->mw->nw;
+    if (!(r->mw->have_uaem && r->mw->cur.has)) m.has &= ~AM_DATE;   /* data NFS */
+    if (!mw_new(r, MW_SET, r->path, NULL)) { end_req(r, DOSTRUE, 0); return; }
+    r->mw->nw = m;
+    mw_run(r, meta_done_ok);
+}
 static void cb_rename_done(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
@@ -2479,6 +2945,11 @@ static void cb_rename_done(int err, struct nfs_context *n, void *data, void *pri
     notify_touch(r->src);
     notify_touch(r->path);
     rename_paths(r->src, r->path);
+    if (opt_meta) {                     /* i metadati seguono il nome */
+        mw_new(r, MW_DELETE, r->src, NULL);
+        mw_run(r, rename_meta_out);
+        return;
+    }
     end_req(r, DOSTRUE, 0);
 }
 
@@ -2521,6 +2992,27 @@ static void cb_rename_src(int err, struct nfs_context *n, void *data, void *priv
     if (ci_stat(r, cb_rename_dst)) end_req(r, DOSFALSE, ERROR_NO_DISK);
 }
 
+/* chmod / utimes riusciti: ora i metadati (r->mw gia' pronto) */
+static void cb_meta_after(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n; (void)data;
+    if (err) { end_req(r, DOSFALSE, map_err_op(err, ERROR_WRITE_PROTECTED)); return; }
+    mw_run(r, meta_done);
+}
+
+/* --- SET_COMMENT (UAEMETA) --- */
+static void cb_comment_stat(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct Req *r = priv;
+    (void)n;
+    if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
+    if (!strcmp(r->path, "/")) { end_req(r, DOSTRUE, 0); return; }
+    if (!mw_new(r, MW_COMMENT, r->path, data)) { end_req(r, DOSFALSE, ERROR_NO_FREE_STORE); return; }
+    bstr2c((BSTR)r->pkt->dp_Arg4, r->mw->comment, sizeof(r->mw->comment));
+    mw_run(r, meta_done);
+}
+
 /* --- SET_PROTECT: RWED (attivi bassi) -> bit dell'owner --- */
 static void cb_protect_stat(int err, struct nfs_context *n, void *data, void *priv)
 {
@@ -2529,6 +3021,7 @@ static void cb_protect_stat(int err, struct nfs_context *n, void *data, void *pr
     int mode;
     (void)n;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
+    if (opt_meta && mw_new(r, MW_PROT, r->path, st)) r->mw->prot = r->ival;
     mode = (int)(st->nfs_mode & 07077);
     if ((st->nfs_mode & 0170000) == 0040000) {
         /* Cartelle: RWE su Amiga non contano (spesso mancano 'e' o 'w') e
@@ -2543,11 +3036,12 @@ static void cb_protect_stat(int err, struct nfs_context *n, void *data, void *pr
         if (!(r->ival & FIBF_EXECUTE)) mode |= 0100;
     }
     if (mode == (int)(st->nfs_mode & 07777)) {      /* niente da cambiare */
-        end_req(r, DOSTRUE, 0);
+        if (opt_meta) mw_run(r, meta_done);
+        else end_req(r, DOSTRUE, 0);
         return;
     }
     plog("   chmod %s %o", r->path, mode);
-    if (nfs_chmod_async(nfs, r->path, mode, cb_simple, r))
+    if (nfs_chmod_async(nfs, r->path, mode, opt_meta ? cb_meta_after : cb_simple, r))
         end_req(r, DOSFALSE, ERROR_NO_DISK);
 }
 
@@ -2561,7 +3055,8 @@ static void cb_date_stat(int err, struct nfs_context *n, void *data, void *priv)
     tv[0].tv_sec  = (long)datestamp_to_unix(&r->ds);
     tv[0].tv_usec = 0;
     tv[1] = tv[0];
-    if (nfs_utimes_async(nfs, r->path, tv, cb_simple, r))
+    if (opt_meta && mw_new(r, MW_DATE, r->path, data)) r->mw->ds = r->ds;
+    if (nfs_utimes_async(nfs, r->path, tv, opt_meta ? cb_meta_after : cb_simple, r))
         end_req(r, DOSFALSE, ERROR_NO_DISK);
 }
 
@@ -3253,9 +3748,15 @@ static void dispatch(struct DosPacket *pkt)
         return;
     }
 
-    case ACTION_SET_COMMENT:            /* filenote scartate (decisione di progetto) */
-        reply(pkt, opt_readonly ? DOSFALSE : DOSTRUE,
-              opt_readonly ? ERROR_DISK_WRITE_PROTECTED : 0);
+    case ACTION_SET_COMMENT:
+        if (opt_readonly) { reply(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED); return; }
+        if (!opt_meta) { reply(pkt, DOSTRUE, 0); return; }    /* scartate */
+        if (pkt->dp_Arg4 && *(UBYTE *)BADDR(pkt->dp_Arg4) > 79) {
+            reply(pkt, DOSFALSE, ERROR_COMMENT_TOO_BIG);
+            return;
+        }
+        if (!need_mount(pkt)) return;
+        start_named(pkt, pkt->dp_Arg2, (BSTR)pkt->dp_Arg3, cb_comment_stat, 0, FALSE);
         return;
 
     case ACTION_RENAME_OBJECT: {
