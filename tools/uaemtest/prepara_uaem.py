@@ -31,6 +31,11 @@ List <volume>:uaem/rev   (prove della revisione, vedi revisione.amiga)
   rotto.txt    ----rw-d  data NFS (.uaem non valido)
   bloccato     Dir  (_UAEFSDB.___ illeggibile: chmod 000)
   par          Dir  (p1..p8 per le scritture in parallelo)
+List <volume>:uaem/del   (cancellazione in blocco, vedi cancella.amiga)
+  f01..f30     file senza metadati
+  m.txt        ----rwed  15-Lug-26 14:00:00   : con .uaem
+  e.txt        -s--rwed  data NFS             : con record E-UAE
+  sotto        Dir con s1..s5
 """
 
 T = 1704110400  # 2024-01-01 12:00:00 UTC
@@ -93,6 +98,18 @@ def main(argv):
     put(os.path.join(rev, "bloccato", "_UAEFSDB.___"), rec(1, 0x40, "altro", "altro", "da non toccare"))
     for i in range(1, 9):
         put(os.path.join(rev, "par", "p%d" % i), b"prova\n")
+
+    # cancellazione in blocco: file senza metadati e due con metadati
+    dl = os.path.join(base, "del")
+    os.makedirs(os.path.join(dl, "sotto"))
+    for i in range(1, 31):
+        put(os.path.join(dl, "f%02d" % i), b"prova\n")
+    for i in range(1, 6):
+        put(os.path.join(dl, "sotto", "s%d" % i), b"prova\n")
+    put(os.path.join(dl, "m.txt"), b"prova\n")
+    put(os.path.join(dl, "m.txt.uaem"), b"----rwed 2026-07-15 14:00:00.00 con .uaem\n")
+    put(os.path.join(dl, "e.txt"), b"prova\n")
+    put(os.path.join(dl, "_UAEFSDB.___"), rec(1, 0x40, "e.txt", "e.txt", "con record E-UAE"))
 
     for root, dirs, files in os.walk(base):
         for n in files + dirs:
