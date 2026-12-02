@@ -51,6 +51,7 @@ long strtol(const char *s, char **end, int base);   /* minilibc; stdlib.h
 #include "minilibc.h"
 #include "platform.h"
 #include "tz.h"
+#include "uaem.h"
 
 #ifdef __amigaos4__
 #include <dos/obsolete.h>       /* dn_Task, dol_Task, fl_Task, ACTION_DIE */
@@ -105,6 +106,7 @@ struct NLock {
     char              *path;        /* percorso sul server (UTF-8), "/" = root */
     struct nfs_stat_64 st;
     struct nfsdir     *dir;         /* listing per ExNext (NULL = da leggere) */
+    struct DirMeta    *dm;          /* metadati Amiga del listing (UAEMETA) */
     char               owner[24];   /* task che l'ha creato (diagnosi) */
 };
 
@@ -165,6 +167,13 @@ struct Req {
     BOOL              is64;         /* risposta DosPacket64 (OS4) */
     APTR              ctx;          /* EXAMINEDATA_DIR: contesto del DOS */
     struct nfsdir    *xdir;         /* EXAMINEDATA_DIR: listing in corso */
+    /* metadati Amiga (.uaem / _UAEFSDB.___) */
+    struct DirMeta   *dm;           /* listing: metadati della cartella */
+    void            (*mcont)(struct Req *);  /* dopo la lettura dei metadati */
+    int               mwait;        /* letture in corso */
+    int               mnext;        /* prossima voce di dm->e da leggere */
+    char             *mobj;         /* oggetto singolo: percorso */
+    struct AMeta      meta;         /* oggetto singolo: risultato */
     /* misure (solo con LOG=) */
     ULONG             m_rpc0;       /* contatore RPC alla partenza */
     uint64_t          m_t0;         /* EClock alla partenza */
@@ -238,6 +247,7 @@ static LONG   opt_uid = 65534, opt_gid = 65534, opt_timeout = 10, opt_rsize = 16
 static BOOL   opt_raw_charset;
 static BOOL   opt_case_sensitive;
 static BOOL   opt_sync, opt_readonly;
+static BOOL   opt_meta = TRUE;      /* UAEMETA: .uaem e _UAEFSDB.___ */
 static LONG   opt_wsize = 16384, opt_umask = 022, opt_par = 4, opt_notifypoll = 4;
 
 /* ------------------------------------------------------------------------ */
@@ -463,6 +473,10 @@ static int amiga_to_utf8(const char *in, int len, char *out, int outsz)
 /* Costruisce il percorso sul server da (lock base, nome DOS).
  * Semantica AmigaDOS: "vol:x" = dalla root, "/" = genitore, "a//b" = b nel
  * genitore di a. Ritorna stringa malloc() o NULL (err in *errp). */
+struct DirMeta;
+static void dm_unref(struct DirMeta *dm);
+static BOOL hidden_name(const char *name);
+
 static char *resolve_path(struct NLock *base, const char *name, LONG *errp)
 {
     char  buf[MAXPATH], comp[MAXPATH];
@@ -493,6 +507,9 @@ static char *resolve_path(struct NLock *base, const char *name, LONG *errp)
             int n = e ? (int)(e - p) : (int)strlen(p);
             if (amiga_to_utf8(p, n, comp, sizeof(comp)) < 0) {
                 *errp = ERROR_INVALID_COMPONENT_NAME; return NULL;
+            }
+            if (hidden_name(comp)) {    /* file accessori (UAEMETA): invisibili */
+                *errp = ERROR_OBJECT_NOT_FOUND; return NULL;
             }
             len = strlen(buf);
             if (len + 1 + (int)strlen(comp) >= MAXPATH) {
@@ -555,6 +572,7 @@ static void free_lock(struct NLock *l)
     for (pp = &locks; *pp; pp = &(*pp)->next)
         if (*pp == l) { *pp = l->next; break; }
     if (l->dir) nfs_closedir(nfs, l->dir);
+    dm_unref(l->dm);
     free(l->path);
     plat_lock_free(l);
     numlocks--;
@@ -629,6 +647,370 @@ static void rename_paths(const char *old, const char *new_)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Metadati Amiga: "nome.uaem" (Amiberry, FS-UAE, WinUAE) e _UAEFSDB.___     */
+/* (E-UAE), vedi uaem.c. Con UAEMETA (predefinito) i file accessori sono    */
+/* nascosti e i loro permessi, date e commenti prevalgono su quelli NFS.    */
+/*                                                                          */
+/* Listing: dopo l'opendir si guardano i nomi; se ci sono file accessori si */
+/* leggono (fino a PAR in parallelo) prima di rispondere. Il risultato      */
+/* (DirMeta) resta in cache: al listing successivo si rileggono solo i      */
+/* .uaem cambiati (mtime/dimensione dal READDIRPLUS), e per META_TTL        */
+/* secondi gli Examine dei singoli oggetti lo usano senza RPC. Fuori da     */
+/* quella finestra un Examine legge "nome.uaem" e poi _UAEFSDB.___.         */
+/* ------------------------------------------------------------------------ */
+
+#define META_TTL    5                       /* secondi */
+#define DM_SLOTS    8
+#define UAEM_MAX    4096                    /* come Amiberry */
+#define FSDB_MAX    (FSDB_RECSIZE * 4000L)
+
+struct MEnt {
+    char         *name;         /* nome nativo del file (senza ".uaem") */
+    uint64_t      size;         /* del .uaem: per riconoscere i cambiamenti */
+    uint64_t      mtime;
+    uint32_t      mnsec;
+    BOOL          need;         /* da leggere */
+    struct AMeta  m;            /* m.has == 0: .uaem illeggibile/non valido */
+};
+
+struct DirMeta {
+    char        *path;
+    LONG         refs;          /* cache + lock/richieste che lo usano */
+    ULONG        stamp;         /* now_secs() alla lettura */
+    int          n;
+    struct MEnt *e;
+    UBYTE       *fsdb;          /* contenuto di _UAEFSDB.___ (NULL = assente) */
+    long         fsdblen;
+    uint64_t     fsdb_size, fsdb_mtime;
+    uint32_t     fsdb_mnsec;
+    BOOL         fsdb_need;
+};
+
+struct MFetch {
+    struct Req   *r;
+    struct nfsfh *fh;
+    UBYTE        *buf;
+    long          len, cap;
+    int           idx;          /* voce di dm->e; -1 _UAEFSDB.___ del listing;
+                                 * -2 .uaem e -3 _UAEFSDB.___ di un oggetto */
+    char         *name;         /* -3: nome nativo da cercare */
+};
+
+static struct DirMeta *dmcache[DM_SLOTS];
+
+static ULONG now_secs(void)
+{
+    struct DateStamp d;
+    DateStamp(&d);
+    return d.ds_Days * 86400 + d.ds_Minute * 60 + d.ds_Tick / TICKS_PER_SECOND;
+}
+
+static void dm_unref(struct DirMeta *dm)
+{
+    int i;
+    if (!dm || --dm->refs > 0) return;
+    for (i = 0; i < dm->n; i++) free(dm->e[i].name);
+    free(dm->e);
+    free(dm->fsdb);
+    free(dm->path);
+    free(dm);
+}
+
+static struct DirMeta *dm_cached(const char *path)
+{
+    int i;
+    for (i = 0; i < DM_SLOTS; i++)
+        if (dmcache[i] && !strcmp(dmcache[i]->path, path)) return dmcache[i];
+    return NULL;
+}
+
+/* toglie dalla cache i metadati di path (cambiati, o niente piu' accessori) */
+static void dm_forget(const char *path)
+{
+    int i;
+    for (i = 0; i < DM_SLOTS; i++)
+        if (dmcache[i] && !strcmp(dmcache[i]->path, path)) {
+            dm_unref(dmcache[i]);
+            dmcache[i] = NULL;
+        }
+}
+
+static void dm_store(struct DirMeta *dm)
+{
+    int i, slot = -1;
+    for (i = 0; i < DM_SLOTS; i++) {
+        if (dmcache[i] == dm) return;
+        if (dmcache[i] && !strcmp(dmcache[i]->path, dm->path)) { slot = i; break; }
+    }
+    if (slot < 0)
+        for (i = 0; i < DM_SLOTS; i++) {
+            if (!dmcache[i]) { slot = i; break; }
+            if (slot < 0 || dmcache[i]->stamp - dmcache[slot]->stamp > 0x7FFFFFFFUL)
+                slot = i;                           /* il piu' vecchio */
+        }
+    dm_unref(dmcache[slot]);
+    dmcache[slot] = dm;
+    dm->refs++;
+}
+
+/* metadati del nome nativo name: .uaem, altrimenti record di _UAEFSDB.___ */
+static const struct AMeta *dm_lookup(const struct DirMeta *dm, const char *name,
+                                     struct AMeta *tmp)
+{
+    int i;
+    if (!dm) return NULL;
+    for (i = 0; i < dm->n; i++)
+        if (!strcmp(dm->e[i].name, name)) {
+            if (dm->e[i].m.has) return &dm->e[i].m;
+            break;
+        }
+    if (dm->fsdb && fsdb_find(dm->fsdb, dm->fsdblen, name, tmp)) return tmp;
+    return NULL;
+}
+
+static BOOL hidden_name(const char *name)
+{
+    return opt_meta && meta_is_sidecar(name);
+}
+
+static void mf_done(struct MFetch *f, int err);
+
+static void mf_finish(struct MFetch *f, int err)
+{
+    if (f->fh && !nfs_destroying) nfs_close_async(nfs, f->fh, cb_ignore, NULL);
+    f->fh = NULL;
+    mf_done(f, err);
+}
+
+static void cb_mf_read(int err, struct nfs_context *n, void *data, void *priv);
+
+/* prossimo pezzo (fino a cap); FALSE se non c'e' altro da leggere */
+static BOOL mf_read_more(struct MFetch *f)
+{
+    long want = f->cap - f->len;
+    if (want > (long)nfs_get_readmax(nfs)) want = nfs_get_readmax(nfs);
+    return want > 0 && !nfs_destroying &&
+           !nfs_pread_async(nfs, f->fh, f->buf + f->len, want, f->len, cb_mf_read, f);
+}
+
+static void cb_mf_read(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct MFetch *f = priv;
+    (void)n; (void)data;
+    if (err < 0) { mf_finish(f, err); return; }
+    f->len += err;
+    if (err > 0 && mf_read_more(f)) return;     /* 0 byte = fine file */
+    mf_finish(f, 0);
+}
+
+static void cb_mf_open(int err, struct nfs_context *n, void *data, void *priv)
+{
+    struct MFetch *f = priv;
+    (void)n;
+    if (err) { mf_done(f, err); return; }
+    f->fh = data;
+    if (!mf_read_more(f)) mf_finish(f, -5);
+}
+
+/* Legge (al massimo cap byte) path: alla fine mf_done. FALSE se non parte. */
+static BOOL mf_start(struct Req *r, char *path, int idx, long cap, const char *name)
+{
+    struct MFetch *f;
+    if (!path) return FALSE;
+    f = calloc(1, sizeof(*f));
+    if (f) f->buf = malloc(cap);
+    if (f && name) f->name = strdup(name);
+    if (!f || !f->buf || (name && !f->name) || nfs_destroying) goto fail;
+    f->r = r; f->idx = idx; f->cap = cap;
+    if (nfs_open_async(nfs, path, O_RDONLY, cb_mf_open, f)) goto fail;
+    free(path);
+    r->mwait++;
+    return TRUE;
+fail:
+    if (f) { free(f->buf); free(f->name); free(f); }
+    free(path);
+    return FALSE;
+}
+
+/* "dir/name.uaem", o "dir.uaem" con name NULL */
+static char *uaem_path(const char *dir, const char *name)
+{
+    int dl = strlen(dir), nl = name ? strlen(name) : 0;
+    char *p = malloc(dl + nl + 7);
+    if (!p) return NULL;
+    memcpy(p, dir, dl);
+    if (name && dl > 1) p[dl++] = '/';
+    if (nl) memcpy(p + dl, name, nl);
+    memcpy(p + dl + nl, ".uaem", 6);
+    return p;
+}
+
+/* listing: lancia le letture che mancano; finite tutte, cache + mcont */
+static void dm_fetch_next(struct Req *r)
+{
+    struct DirMeta *dm = r->dm;
+    while (r->mwait < opt_par && !nfs_destroying) {
+        if (dm->fsdb_need) {
+            dm->fsdb_need = FALSE;
+            mf_start(r, join_path(dm->path, FSDB_NAME), -1, FSDB_MAX, NULL);
+            continue;
+        }
+        while (r->mnext < dm->n && !dm->e[r->mnext].need) r->mnext++;
+        if (r->mnext >= dm->n) break;
+        dm->e[r->mnext].need = FALSE;
+        mf_start(r, uaem_path(dm->path, dm->e[r->mnext].name), r->mnext, UAEM_MAX, NULL);
+        r->mnext++;
+    }
+    if (r->mwait == 0) {
+        int i, ok = 0;
+        for (i = 0; i < dm->n; i++) ok += dm->e[i].m.has != 0;
+        plog("   meta %s: %ld .uaem (%ld validi)%s", dm->path, (long)dm->n, (long)ok,
+             dm->fsdb ? ", _UAEFSDB.___" : "");
+        dm->stamp = now_secs();
+        dm_store(dm);
+        r->mcont(r);
+    }
+}
+
+static void meta_obj_fsdb(struct Req *r);
+
+static void mf_done(struct MFetch *f, int err)
+{
+    struct Req *r = f->r;
+    int idx = f->idx;
+    r->mwait--;
+    if (idx >= 0) {
+        struct MEnt *me = &r->dm->e[idx];
+        if (err || !uaem_parse((char *)f->buf, f->len, &me->m)) {
+            me->m.has = 0;
+            if (!err) plog("!! %s.uaem non valido, ignorato", me->name);
+        }
+    } else if (idx == -1) {
+        if (!err) { r->dm->fsdb = f->buf; r->dm->fsdblen = f->len; f->buf = NULL; }
+    } else if (idx == -2) {
+        if (err || !uaem_parse((char *)f->buf, f->len, &r->meta)) {
+            r->meta.has = 0;
+            if (!err) plog("!! %s.uaem non valido, ignorato", r->mobj);
+            idx = -4;                           /* prova _UAEFSDB.___ */
+        }
+    } else if (err || !fsdb_find(f->buf, f->len, f->name, &r->meta)) {
+        r->meta.has = 0;
+    }
+    free(f->buf); free(f->name); free(f);
+    if (idx >= -1) dm_fetch_next(r);
+    else if (idx == -4) meta_obj_fsdb(r);
+    else r->mcont(r);
+}
+
+/* Dopo l'opendir di path: metadati del listing in r->dm, poi cont(r). Il
+ * listing torna all'inizio. */
+static void dm_load(struct Req *r, struct nfsdir *dir, const char *path,
+                    void (*cont)(struct Req *))
+{
+    struct nfsdirent *e;
+    struct DirMeta *dm, *old;
+    int n = 0;
+
+    r->mcont = cont;
+    if (!opt_meta) { cont(r); return; }
+    while ((e = nfs_readdir(nfs, dir)))
+        if (e->type == NF3REG && (uaem_base_len(e->name) > 0 || !strcmp(e->name, FSDB_NAME)))
+            n++;
+    nfs_rewinddir(nfs, dir);
+    if (!n) { dm_forget(path); cont(r); return; }
+
+    dm = calloc(1, sizeof(*dm));
+    if (dm) { dm->path = strdup(path); dm->e = calloc(n, sizeof(*dm->e)); }
+    if (!dm || !dm->path || !dm->e) {
+        if (dm) { free(dm->path); free(dm->e); free(dm); }
+        cont(r);
+        return;
+    }
+    dm->refs = 1;                               /* della richiesta */
+    old = dm_cached(path);
+    while ((e = nfs_readdir(nfs, dir))) {
+        int bl;
+        if (e->type != NF3REG) continue;
+        if (!strcmp(e->name, FSDB_NAME)) {
+            dm->fsdb_size = e->size; dm->fsdb_mtime = e->mtime.tv_sec;
+            dm->fsdb_mnsec = e->mtime_nsec;
+            if (old && old->fsdb && old->fsdb_size == e->size &&
+                old->fsdb_mtime == (uint64_t)e->mtime.tv_sec &&
+                old->fsdb_mnsec == e->mtime_nsec && (dm->fsdb = malloc(old->fsdblen + 1))) {
+                memcpy(dm->fsdb, old->fsdb, old->fsdblen);
+                dm->fsdblen = old->fsdblen;
+            } else dm->fsdb_need = TRUE;
+            continue;
+        }
+        bl = uaem_base_len(e->name);
+        if (bl <= 0 || dm->n >= n) continue;
+        {
+            struct MEnt *me = &dm->e[dm->n];
+            int i;
+            me->name = malloc(bl + 1);
+            if (!me->name) continue;
+            memcpy(me->name, e->name, bl);
+            me->name[bl] = 0;
+            me->size = e->size; me->mtime = e->mtime.tv_sec; me->mnsec = e->mtime_nsec;
+            me->need = TRUE;
+            for (i = 0; old && i < old->n; i++)
+                if (!strcmp(old->e[i].name, me->name)) {
+                    if (old->e[i].size == me->size && old->e[i].mtime == me->mtime &&
+                        old->e[i].mnsec == me->mnsec) {
+                        me->m = old->e[i].m;
+                        me->need = FALSE;
+                    }
+                    break;
+                }
+            dm->n++;
+        }
+    }
+    nfs_rewinddir(nfs, dir);
+    r->dm = dm;
+    r->mnext = 0;
+    dm_fetch_next(r);
+}
+
+/* Oggetto singolo (Examine): metadati di path in r->meta, poi cont(r). */
+static void meta_object(struct Req *r, const char *path, void (*cont)(struct Req *))
+{
+    char *parent;
+    struct DirMeta *dm;
+    struct AMeta tmp;
+    const struct AMeta *m;
+
+    r->meta.has = 0;
+    r->mcont = cont;
+    if (!opt_meta || !strcmp(path, "/") || nfs_destroying) { cont(r); return; }
+    parent = parent_path(path);
+    if (!parent) { cont(r); return; }
+    dm = dm_cached(parent);
+    if (dm && now_secs() - dm->stamp <= META_TTL) {
+        if ((m = dm_lookup(dm, base_name(path), &tmp))) r->meta = *m;
+        free(parent);
+        cont(r);
+        return;
+    }
+    free(r->mobj);
+    r->mobj = strdup(path);
+    free(parent);
+    if (!r->mobj) { cont(r); return; }
+    if (!mf_start(r, uaem_path(r->mobj, NULL), -2, UAEM_MAX, NULL)) meta_obj_fsdb(r);
+}
+
+/* niente .uaem: record di _UAEFSDB.___ nella cartella dell'oggetto */
+static void meta_obj_fsdb(struct Req *r)
+{
+    char *parent = r->mobj ? parent_path(r->mobj) : NULL;
+    if (!parent || !mf_start(r, join_path(parent, FSDB_NAME), -3, FSDB_MAX,
+                             base_name(r->mobj)))
+        r->mcont(r);
+    free(parent);
+}
+
+#define META(r) ((r)->meta.has ? &(r)->meta : NULL)
+
+/* ------------------------------------------------------------------------ */
 /* Conversione attributi -> FileInfoBlock                                   */
 /* ------------------------------------------------------------------------ */
 
@@ -692,7 +1074,8 @@ static LONG unix_to_prot(uint32_t mode)
 
 static void fill_fib(struct FileInfoBlock *fib, const char *name_utf8,
                      int type, uint32_t mode, uint64_t size, uint64_t mtime,
-                     uint32_t uid, uint32_t gid, uint64_t ino, BOOL root)
+                     uint32_t uid, uint32_t gid, uint64_t ino, BOOL root,
+                     const struct AMeta *m)
 {
     char name[108];
     int  n;
@@ -731,6 +1114,19 @@ static void fill_fib(struct FileInfoBlock *fib, const char *name_utf8,
     unix_to_datestamp(mtime, &fib->fib_Date);
     fib->fib_OwnerUID = (UWORD)uid;
     fib->fib_OwnerGID = (UWORD)gid;
+    if (m && !root) {
+        if (m->has & AM_PROT) fib->fib_Protection = m->prot;
+        if (m->has & AM_DATE) {
+            fib->fib_Date.ds_Days   = m->days;
+            fib->fib_Date.ds_Minute = m->mins;
+            fib->fib_Date.ds_Tick   = m->ticks;
+        }
+        if (m->has & AM_COMMENT) {
+            n = strlen(m->comment);
+            fib->fib_Comment[0] = n;
+            memcpy(fib->fib_Comment + 1, m->comment, n);
+        }
+    }
 }
 
 static int stat_type(const struct nfs_stat_64 *st)
@@ -743,13 +1139,13 @@ static int stat_type(const struct nfs_stat_64 *st)
 }
 
 static void fill_fib_stat(struct FileInfoBlock *fib, const char *path,
-                          const struct nfs_stat_64 *st)
+                          const struct nfs_stat_64 *st, const struct AMeta *m)
 {
     const char *name = strrchr(path, '/');
     BOOL root = !strcmp(path, "/");
     fill_fib(fib, name ? name + 1 : path, stat_type(st), (uint32_t)st->nfs_mode,
              st->nfs_size, st->nfs_mtime, (uint32_t)st->nfs_uid,
-             (uint32_t)st->nfs_gid, st->nfs_ino, root);
+             (uint32_t)st->nfs_gid, st->nfs_ino, root, m);
 }
 
 /* Tipo del volume: un filesystem di rete, non un disco DOS classico (con
@@ -813,16 +1209,18 @@ static void reply64(struct DosPacket *pkt, int64_t res1, LONG res2)
  * pool del contesto). name e' gia' nel set di caratteri Amiga. */
 static struct ExamineData *make_exd_raw(const char *name, BOOL dir, uint64_t size,
                                         uint64_t mtime, uint32_t mode, uint32_t uid,
-                                        uint32_t gid, uint64_t ino, APTR ctx)
+                                        uint32_t gid, uint64_t ino, APTR ctx,
+                                        const struct AMeta *m)
 {
+    const char *comment = m && (m->has & AM_COMMENT) ? m->comment : "";
     struct ExamineData *d = ctx
         ? AllocDosObjectTags(DOS_EXAMINEDATA,
                              ADO_ExamineData_NameSize, strlen(name) + 1,
-                             ADO_ExamineData_CommentSize, 1,
+                             ADO_ExamineData_CommentSize, strlen(comment) + 1,
                              ADO_ExamineDir_Context, ctx, TAG_END)
         : AllocDosObjectTags(DOS_EXAMINEDATA,
                              ADO_ExamineData_NameSize, strlen(name) + 1,
-                             ADO_ExamineData_CommentSize, 1, TAG_END);
+                             ADO_ExamineData_CommentSize, strlen(comment) + 1, TAG_END);
     if (!d) return NULL;
     d->Type       = dir ? FSO_TYPE_DIRECTORY : FSO_TYPE_FILE;
     d->FileSize   = dir ? -1LL : (int64)size;
@@ -830,14 +1228,21 @@ static struct ExamineData *make_exd_raw(const char *name, BOOL dir, uint64_t siz
     d->RefCount   = 0;                  /* niente hardlink alla Amiga */
     d->ObjectID   = ino;
     strcpy(d->Name, name);
-    d->Comment[0] = 0;
+    strcpy(d->Comment, comment);
     d->Protection = unix_to_prot(mode);
     d->OwnerUID   = uid;
     d->OwnerGID   = gid;
+    if (m && (m->has & AM_PROT)) d->Protection = m->prot;
+    if (m && (m->has & AM_DATE)) {
+        d->Date.ds_Days   = m->days;
+        d->Date.ds_Minute = m->mins;
+        d->Date.ds_Tick   = m->ticks;
+    }
     return d;
 }
 
-static struct ExamineData *make_exd(const char *path, const struct nfs_stat_64 *st)
+static struct ExamineData *make_exd(const char *path, const struct nfs_stat_64 *st,
+                                    const struct AMeta *m)
 {
     char name[256];
     const char *base = strrchr(path, '/');
@@ -847,20 +1252,25 @@ static struct ExamineData *make_exd(const char *path, const struct nfs_stat_64 *
     else utf8_to_amiga(base ? base + 1 : path, name, sizeof(name));
     return make_exd_raw(name, root || stat_type(st) == NF3DIR, st->nfs_size,
                         st->nfs_mtime, (uint32_t)st->nfs_mode, (uint32_t)st->nfs_uid,
-                        (uint32_t)st->nfs_gid, st->nfs_ino, NULL);
+                        (uint32_t)st->nfs_gid, st->nfs_ino, NULL, root ? NULL : m);
 }
 
 static void end_req(struct Req *r, LONG res1, LONG res2);
 
+static void examinedata_done(struct Req *r)
+{
+    struct ExamineData *d = r->lock ? make_exd(r->lock->path, &r->lock->st, META(r))
+                                    : make_exd(r->file->path, &r->file->st, META(r));
+    end_req(r, (LONG)d, d ? 0 : ERROR_NO_FREE_STORE);
+}
+
 static void cb_examinedata(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
-    struct ExamineData *d;
     (void)n;
     if (err) { end_req(r, 0, map_err(err)); return; }
     r->lock->st = *(struct nfs_stat_64 *)data;
-    d = make_exd(r->lock->path, &r->lock->st);
-    end_req(r, (LONG)d, d ? 0 : ERROR_NO_FREE_STORE);
+    meta_object(r, r->lock->path, examinedata_done);
 }
 
 /* --- EXAMINEDATA_DIR (ExamineDir() nativo) ---
@@ -877,8 +1287,10 @@ static void exd_add(struct Req *r, const char *name_utf8, BOOL dir, uint64_t siz
 {
     char name[256];
     struct ExamineData *d;
+    struct AMeta tmp;
     utf8_to_amiga(name_utf8, name, sizeof(name));
-    d = make_exd_raw(name, dir, size, mtime, mode, uid, gid, ino, r->ctx);
+    d = make_exd_raw(name, dir, size, mtime, mode, uid, gid, ino, r->ctx,
+                     dm_lookup(r->dm, name_utf8, &tmp));
     if (d) AddTail((struct List *)&EXD_CTX(r)->FreshNodeList, (struct Node *)d);
     else if (!r->io_err) r->io_err = ERROR_NO_FREE_STORE;
 }
@@ -910,6 +1322,7 @@ static void exd_fill(struct Req *r)
 
     while (!r->io_err && (e = nfs_readdir(nfs, r->xdir))) {
         if (!strcmp(e->name, ".") || !strcmp(e->name, "..")) continue;
+        if (hidden_name(e->name)) continue;
         if (e->type == NF3LNK) {
             int len = strlen(l->path) + strlen(e->name) + 2;
             r->path = malloc(len);
@@ -951,7 +1364,7 @@ static void cb_exd_opendir(int err, struct nfs_context *n, void *data, void *pri
         return;
     }
     r->xdir = data;
-    exd_fill(r);
+    dm_load(r, r->xdir, r->lock->path, exd_fill);
 }
 #endif
 
@@ -1043,6 +1456,8 @@ static void end_req(struct Req *r, LONG res1, LONG res2)
     free(r->ci_prefix);
     free(r->ci_cand);
     free(r->path);
+    free(r->mobj);
+    dm_unref(r->dm);
     free(r);
     active_reqs--;
 }
@@ -1426,7 +1841,19 @@ static void cb_examine(int err, struct nfs_context *n, void *data, void *priv)
     (void)n;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     fill_fib_stat((struct FileInfoBlock *)BADDR(r->fib), "/",
-                  (struct nfs_stat_64 *)data);
+                  (struct nfs_stat_64 *)data, NULL);
+    end_req(r, DOSTRUE, 0);
+}
+
+/* EXAMINE_OBJECT / EXAMINE_FH, dopo i metadati */
+static void examine_done(struct Req *r)
+{
+    if (r->lock)
+        fill_fib_stat((struct FileInfoBlock *)BADDR(r->fib), r->lock->path,
+                      &r->lock->st, META(r));
+    else
+        fill_fib_stat((struct FileInfoBlock *)BADDR(r->fib), r->file->path,
+                      &r->file->st, META(r));
     end_req(r, DOSTRUE, 0);
 }
 
@@ -1436,8 +1863,7 @@ static void cb_examine_lock(int err, struct nfs_context *n, void *data, void *pr
     (void)n;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     r->lock->st = *(struct nfs_stat_64 *)data;
-    fill_fib_stat((struct FileInfoBlock *)BADDR(r->fib), r->lock->path, &r->lock->st);
-    end_req(r, DOSTRUE, 0);
+    meta_object(r, r->lock->path, examine_done);
 }
 
 /* --- EXAMINE_NEXT --- */
@@ -1449,13 +1875,26 @@ static void cb_exnext_link(int err, struct nfs_context *n, void *data, void *pri
     struct Req *r = priv;
     struct FileInfoBlock *fib = (struct FileInfoBlock *)BADDR(r->fib);
     struct nfsdirent *e = r->ent;
+    struct AMeta tmp;
+    const struct AMeta *m = dm_lookup(r->lock->dm, e->name, &tmp);
     (void)n;
     if (err)
         fill_fib(fib, e->name, NF3REG, e->mode, e->size, e->mtime.tv_sec,
-                 e->uid, e->gid, e->inode, FALSE);
+                 e->uid, e->gid, e->inode, FALSE, m);
     else
-        fill_fib_stat(fib, r->path, (struct nfs_stat_64 *)data);
+        fill_fib_stat(fib, r->path, (struct nfs_stat_64 *)data, m);
     end_req(r, DOSTRUE, 0);
+}
+
+static void exnext_from_dir(struct Req *r);
+
+/* primo ExNext: i metadati letti passano al lock */
+static void exnext_start(struct Req *r)
+{
+    dm_unref(r->lock->dm);
+    r->lock->dm = r->dm;
+    r->dm = NULL;
+    exnext_from_dir(r);
 }
 
 static void exnext_from_dir(struct Req *r)
@@ -1465,7 +1904,9 @@ static void exnext_from_dir(struct Req *r)
     struct FileInfoBlock *fib = (struct FileInfoBlock *)BADDR(r->fib);
 
     while ((e = nfs_readdir(nfs, l->dir))) {
+        struct AMeta tmp;
         if (!strcmp(e->name, ".") || !strcmp(e->name, "..")) continue;
+        if (hidden_name(e->name)) continue;
         if (e->type == NF3LNK) {
             int len = strlen(l->path) + strlen(e->name) + 2;
             r->path = malloc(len);
@@ -1479,12 +1920,14 @@ static void exnext_from_dir(struct Req *r)
         }
         fill_fib(fib, e->name, e->type == NF3LNK ? NF3REG : (int)e->type,
                  e->mode, e->size, e->mtime.tv_sec, e->uid, e->gid,
-                 e->inode, FALSE);
+                 e->inode, FALSE, dm_lookup(l->dm, e->name, &tmp));
         end_req(r, DOSTRUE, 0);
         return;
     }
     nfs_closedir(nfs, l->dir);
     l->dir = NULL;
+    dm_unref(l->dm);
+    l->dm = NULL;
     end_req(r, DOSFALSE, ERROR_NO_MORE_ENTRIES);
 }
 
@@ -1494,7 +1937,7 @@ static void cb_opendir(int err, struct nfs_context *n, void *data, void *priv)
     (void)n;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     r->lock->dir = data;
-    exnext_from_dir(r);
+    dm_load(r, data, r->lock->path, exnext_start);
 }
 
 /* --- INFO / DISK_INFO --- */
@@ -2371,6 +2814,7 @@ static void dispatch(struct DosPacket *pkt)
         struct Req *r;
         if (l) {
             if (l->dir) { nfs_closedir(nfs, l->dir); l->dir = NULL; }
+            dm_unref(l->dm); l->dm = NULL;
             if (!need_mount(pkt)) return;
             /* attributi sempre riletti: dimensioni/date cambiano con le scritture */
             r = new_req(pkt);
@@ -2569,9 +3013,18 @@ static void dispatch(struct DosPacket *pkt)
 #endif
     case ACTION_EXAMINE_FH: {
         struct NFile *f = (struct NFile *)pkt->dp_Arg1;
+        struct Req *r;
         if (!f) { reply(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE); return; }
-        fill_fib_stat((struct FileInfoBlock *)BADDR(pkt->dp_Arg2), f->path, &f->st);
-        reply(pkt, DOSTRUE, 0);
+        if (!opt_meta) {
+            fill_fib_stat((struct FileInfoBlock *)BADDR(pkt->dp_Arg2), f->path, &f->st, NULL);
+            reply(pkt, DOSTRUE, 0);
+            return;
+        }
+        r = new_req(pkt);
+        if (!r) return;
+        r->file = f;
+        r->fib  = pkt->dp_Arg2;
+        meta_object(r, f->path, examine_done);
         return;
     }
 
@@ -2657,6 +3110,7 @@ static void dispatch(struct DosPacket *pkt)
         struct Req *r;
         if (!l) { reply(pkt, 0, ERROR_REQUIRED_ARG_MISSING); return; }
         if (l->dir) { nfs_closedir(nfs, l->dir); l->dir = NULL; }
+        dm_unref(l->dm); l->dm = NULL;
         if (!need_mount(pkt)) return;
         r = new_req(pkt);
         if (!r) return;
@@ -2695,10 +3149,12 @@ static void dispatch(struct DosPacket *pkt)
 
     case ACTION_EXAMINEDATA_FH: {
         struct NFile *f = (struct NFile *)pkt->dp_Arg1;
-        struct ExamineData *d;
+        struct Req *r;
         if (!f) { reply(pkt, 0, ERROR_REQUIRED_ARG_MISSING); return; }
-        d = make_exd(f->path, &f->st);
-        reply(pkt, (LONG)d, d ? 0 : ERROR_NO_FREE_STORE);
+        r = new_req(pkt);
+        if (!r) return;
+        r->file = f;
+        meta_object(r, f->path, examinedata_done);
         return;
     }
 
@@ -2905,8 +3361,8 @@ static char *dupstr(const char *s) { return s ? strdup(s) : NULL; }
 #define OPT_TEMPLATE "SERVER/A,EXPORT/A,VOLUME/K,UID/K/N,GID/K/N," \
                      "TIMEOUT/K/N,RSIZE/K/N,CHARSET/K,LOG/K,CASE/K," \
                      "WSIZE/K/N,SYNC/K,UMASK/K,READONLY/S,PAR/K/N,NOTIFYPOLL/K/N," \
-                     "TZ/K"
-#define OPT_COUNT    17
+                     "TZ/K,UAEMETA/K"
+#define OPT_COUNT    18
 
 static const char *icon_path;          /* icona letta (per il log) */
 static char        icon_args[512];     /* opzioni prese dall'icona */
@@ -3180,6 +3636,7 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
     if (a[7]) opt_raw_charset = streqi((char *)a[7], "RAW");
     opt_log = dupstr((char *)a[8]);
     opt_tz  = dupstr((char *)a[16]);
+    if (a[17]) opt_meta = !streqi((char *)a[17], "NO") && !streqi((char *)a[17], "OFF");
     if (a[9]) opt_case_sensitive = streqi((char *)a[9], "SENSITIVE");
     if (a[10]) opt_wsize = *(LONG *)a[10];
     if (a[11]) opt_sync = streqi((char *)a[11], "YES");
@@ -3399,6 +3856,7 @@ void handler_main(const struct HandlerStartup *hs)
              opt_timeout, opt_case_sensitive ? "SENSITIVE" : "INSENSITIVE",
              opt_raw_charset ? "RAW" : "LATIN1", opt_sync ? "YES" : "NO",
              opt_readonly ? "si" : "no", opt_notifypoll, opt_par, (unsigned long)opt_umask);
+        plog("   uaemeta=%s", opt_meta ? "YES" : "NO");
         /* per confrontare con i registri di un eventuale crash di un client */
         plog("   indirizzi: processo=%08lx porta=%08lx devnode=%08lx volnode=%08lx",
              (unsigned long)me, (unsigned long)pktport, (unsigned long)devnode,

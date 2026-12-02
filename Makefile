@@ -119,16 +119,19 @@ PLAT_INC    := -Isrc/platform -Isrc/libc
 ifeq ($(PLATFORM),os4)
 HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o \
                $(BUILD)/obj/src/dos/nfs-handler.o \
-               $(BUILD)/obj/src/dos/tz.o
+               $(BUILD)/obj/src/dos/tz.o \
+               $(BUILD)/obj/src/dos/uaem.o
 else ifeq ($(PLATFORM),mos)
 # plat_mos.o per primo: __start e' la sua prima funzione
 HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o \
                $(BUILD)/obj/src/dos/nfs-handler.o \
-               $(BUILD)/obj/src/dos/tz.o
+               $(BUILD)/obj/src/dos/tz.o \
+               $(BUILD)/obj/src/dos/uaem.o
 else
 HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/start.o \
                $(BUILD)/obj/src/dos/nfs-handler.o \
                $(BUILD)/obj/src/dos/tz.o \
+               $(BUILD)/obj/src/dos/uaem.o \
                $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o
 endif
 HANDLER_DEPS := $(COMPAT_DIR)/aros_compat.h $(COMPAT_DIR)/config.h src/libc/minilibc.h \
@@ -142,17 +145,22 @@ $(BUILD)/obj/$(PLAT_DIR)/start.o: $(PLAT_DIR)/start.s
 # cambia un sorgente dell'handler; stesso numero per tutte le piattaforme
 # compilate dagli stessi sorgenti. Finisce nella stringa $VER.
 BUILDNUM_FILE := .buildnum
-HANDLER_SRCS  := src/dos/nfs-handler.c src/dos/tz.c src/dos/tz.h src/platform/platform.h \
+HANDLER_SRCS  := src/dos/nfs-handler.c src/dos/tz.c src/dos/tz.h src/dos/uaem.c src/dos/uaem.h \
+                 src/platform/platform.h \
                  $(wildcard src/platform/*/*.c src/platform/*/*.s src/libc/minilibc.*)
 $(BUILDNUM_FILE): $(HANDLER_SRCS)
 	@n=$$(cat $@ 2>/dev/null || echo 0); echo $$((n + 1)) > $@; echo "nfs-handler build $$((n + 1))"
 BUILDNUM_DEFS = -DBUILD_NUM=$(shell cat $(BUILDNUM_FILE)) -DBUILD_DATE='"$(shell date +%d.%m.%Y)"'
 
-$(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/tz.h $(HANDLER_DEPS) $(BUILDNUM_FILE)
+$(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/tz.h src/dos/uaem.h $(HANDLER_DEPS) $(BUILDNUM_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) $(BUILDNUM_DEFS) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
 
 $(BUILD)/obj/src/dos/tz.o: src/dos/tz.c src/dos/tz.h
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) -Wall -Wextra -c $< -o $@
+
+$(BUILD)/obj/src/dos/uaem.o: src/dos/uaem.c src/dos/uaem.h
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBNFS_CFLAGS) -Wall -Wextra -c $< -o $@
 
