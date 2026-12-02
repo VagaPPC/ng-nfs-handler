@@ -40,6 +40,11 @@ void handler_main(const struct HandlerStartup *hs);
 /* Minuti a ovest di GMT * 60 (da locale.library); 0 se non disponibile. */
 LONG plat_gmt_offset(void);
 
+/* Fuso orario di sistema come stringa POSIX TZ (OS4: timezone.library).
+ * Ritorna 0 se la piattaforma non lo sa (OS3, MorphOS, AROS). In info
+ * (se non vuoto) i valori grezzi letti, per il log. */
+int plat_tz_string(char *buf, int size, char *info, int isize);
+
 /* EClock per le misure del log. plat_eclock_open riceve il timer.device gia'
  * aperto (io_Device) e ritorna la frequenza, 0 se non disponibile. */
 ULONG    plat_eclock_open(struct Device *timer);

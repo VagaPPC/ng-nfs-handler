@@ -1,0 +1,24 @@
+.KEY DIR/A
+.BRA {
+.KET }
+; Prove incrociate con gli emulatori (NG-nfs-handler, UAEMETA).
+; Si lancia in Amiberry su una directory condivisa (disco "directory"
+; sulla stessa cartella del server), poi si confronta con l'Amiga reale:
+;   Amiberry:  Execute amiberry.amiga AMB:uaem
+;   Amiga:     List amigatest:uaem/amb ALL
+;   Server:    python3 mostra_uaem.py /exp/amigatest/uaem/amb
+; SetDate usa i nomi dei mesi della lingua del sistema (qui italiano).
+FailAt 21
+MakeDir {DIR}/amb
+Echo >{DIR}/amb/f1.txt "uno"
+Protect {DIR}/amb/f1.txt hspa ADD
+Echo >{DIR}/amb/f2.txt "due"
+FileNote {DIR}/amb/f2.txt "commento da Amiberry аи%"
+Echo >{DIR}/amb/f3.txt "tre"
+Protect {DIR}/amb/f3.txt r
+Echo >{DIR}/amb/f4.txt "quattro"
+SetDate {DIR}/amb/f4.txt 01-Gen-20 10:00:00
+MakeDir {DIR}/amb/d1
+FileNote {DIR}/amb/d1 "cartella Amiberry"
+Protect {DIR}/amb/d1 s ADD
+List {DIR}/amb ALL

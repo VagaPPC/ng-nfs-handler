@@ -9,6 +9,8 @@ MorphOS) or C:Dismount (AmigaOS 4.1).
   - NFSv3 over TCP (libnfs 8.1.0 inside)
   - read and write: files, directories, rename, delete, protection, dates,
     hard links and relative soft links
+  - Amiga protection bits, comments and dates kept in .uaem/_UAEFSDB.___
+    files, compatible with WinUAE, FS-UAE, Amiberry and E-UAE
   - case-insensitive names like every Amiga filesystem (optional)
   - Latin-1 <-> UTF-8 file name conversion
   - DOS notification (StartNotify) by polling
@@ -120,7 +122,10 @@ press New for a new volume.
                  Export lists the exports of the server.
   Advanced page  the other options of section 5 (UID, GID, TIMEOUT...),
                  filled in with their default values. A new volume gets
-                 UID=1000 GID=1000.
+                 UID=1000 GID=1000. "Amiga metadata" is UAEMETA (on by
+                 default). The "Time zone" menu fills in the TZ field:
+                 System leaves it empty (time zone of the system), a
+                 zone writes its POSIX string, Custom lets you type one.
 
   Save      writes the mountlist to DEVS:DOSDrivers if "Mount at boot" is
             on, otherwise to SYS:Storage/DOSDrivers; a new one gets an icon
@@ -177,6 +182,19 @@ StackSize = 65536 (the OS4/ and MOS/ example mountlists already do).
                      giving up with "No disk present" (Retry tries again).
   NOTIFYPOLL=4       seconds between notification polls (0 = disable
                      DOS notification)
+  TZ=rules           time zone as a POSIX TZ string, e.g.
+                     TZ=CET-1CEST,M3.5.0,M10.5.0/3 (central Europe) or
+                     TZ=GMT0BST,M3.5.0/1,M10.5.0 (UK). Server times are UTC;
+                     the handler shows them in local time with the daylight
+                     saving time of each date. Without TZ the handler uses
+                     ENV:TZ, then the system time zone (AmigaOS 4.1:
+                     timezone.library), then the Locale time zone without
+                     daylight saving time. The log shows what it uses.
+  UAEMETA=YES        (default) keep Amiga protection bits, comments and
+                     dates in metadata files next to the data, the same
+                     ones the Amiga emulators use (see section 7)
+  UAEMETA=NO         no metadata files: H, S, P, A and comments are
+                     accepted and discarded, as in earlier versions
   LOG=file           write a debug log (every DOS packet, NFS calls and
                      timings). Use RAM:, not a network volume. Slow!
 
@@ -221,7 +239,9 @@ with "write protected".
 -----------------------
 
   - Protection bits: R, W, E map to the owner bits of the Unix mode; D
-    follows W. H, S, P, A and file comments are accepted and discarded.
+    follows W. H, S, P, A, a D different from W and file comments are
+    kept in metadata files (UAEMETA=YES, the default, see below); with
+    UAEMETA=NO they are accepted and discarded.
   - File sizes are 32 bit on AmigaOS 3.x: files larger than 2 GB are shown
     as 2 GB and cannot be read past that point. On AmigaOS 4.1
     (ExamineData, ExamineDir, 64-bit seek and SetFileSize) and on MorphOS
@@ -247,6 +267,43 @@ with "write protected".
     files are reopened automatically. If the server host is completely
     unreachable, the mount gives up after TIMEOUT seconds with the same
     requester.
+
+Amiga metadata files (UAEMETA=YES)
+
+  Unix has no place for H, S, P, A, for a D bit of its own or for file
+  comments. The handler keeps them in the same files the Amiga emulators
+  use, so a directory shared with an emulator shows the same bits,
+  comments and dates on both sides:
+
+    name.uaem     one per file or directory, a line of text such as
+                  "-s--rwed 2024-05-01 10:30:00.00 my comment"
+                  (WinUAE, FS-UAE, Amiberry)
+    _UAEFSDB.___  one per directory, records with bits and comment
+                  (UAE and E-UAE on Unix)
+
+  - Both are read; when both describe a file, name.uaem wins. Both are
+    written: Protect, SetComment, SetDate, Rename and Delete update them.
+  - They are created only when needed: when the file has a comment, one
+    of H, S, P, A, or R, W, E, D different from ----rwed (or ----r-e-
+    for files). They are removed when they are no longer needed, so a
+    normal volume gets no extra files.
+  - They are hidden from the Amiga; names ending in ".uaem" and the name
+    "_UAEFSDB.___" cannot be created ("invalid name"). A directory that
+    contains only metadata files counts as empty and can be deleted.
+  - The date in name.uaem wins over the date of the server, as in
+    Amiberry. When an Amiga program changes such a file, the handler
+    writes the new date and clears the A bit, like FFS. A change made on
+    the server by other programs does not touch name.uaem, so the Amiga
+    keeps showing the old date.
+  - An object without the D bit cannot be deleted or overwritten
+    ("delete protected"), like FFS; Delete FORCE works.
+  - E-UAE shows the .uaem files in its own listings: a limit of E-UAE.
+  - Amiberry up to 8.5.0 writes SetDate times one time zone off on files
+    without a .uaem (fixed in later versions); NG-nfs-handler shows what
+    is really on the server.
+  - Cost: each directory listing with metadata files reads them once
+    (kept for 5 seconds); each change costs a few NFS calls. New files
+    without bits or comments cost nothing extra.
 
 
 8. Troubleshooting

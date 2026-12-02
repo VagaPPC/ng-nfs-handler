@@ -62,7 +62,7 @@
 #endif
 
 static const char verstag[] __attribute__((used)) =
-    "$VER: NFSPrefs 0.2 (30.11.2026)";
+    "$VER: NFSPrefs 0.3 (02.12.2026)";
 
 extern struct ExecBase *SysBase;
 
@@ -78,8 +78,9 @@ static Object *pop_export, *exp_list, *pop_server, *srv_list, *srv_lv;
 enum { N_UID, N_GID, N_TIMEOUT, N_RSIZE, N_WSIZE, N_PAR, N_NOTIFY, N_UMASK,
        N_STACK, N_PRI, N_MAX };
 static Object *s_num[N_MAX], *s_log, *s_extra, *cy_sync, *cy_case, *cy_charset;
+static Object *cy_tz, *s_tz, *c_meta;
 
-enum { ID_LIST = 1, ID_NEW, ID_MOUNT, ID_UNMOUNT, ID_DELETE, ID_SAVE };
+enum { ID_LIST = 1, ID_NEW, ID_MOUNT, ID_UNMOUNT, ID_DELETE, ID_SAVE, ID_TZCY, ID_TZSTR };
 
 static int sel = -1;               /* selected entry, -1 = new */
 
@@ -200,6 +201,9 @@ static void form_load(const char *dev, const Config *c, BOOL boot)
     set(cy_sync, MUIA_Cycle_Active, c->sync);
     set(cy_case, MUIA_Cycle_Active, c->case_);
     set(cy_charset, MUIA_Cycle_Active, c->charset);
+    sset(s_tz, c->tz);
+    nnset(cy_tz, MUIA_Cycle_Active, tz_index(c->tz));
+    set(c_meta, MUIA_Selected, !c->nometa);
     set_buttons();
 }
 
@@ -220,6 +224,7 @@ static void form_read(char *dev, BOOL *boot, Config *c)
     RD(s_volume, c->volume);
     RD(s_log, c->log);
     RD(s_extra, c->extra);
+    RD(s_tz, c->tz);
 #undef RD
     for (i = 0; i < N_MAX; i++) {
         char *val;
@@ -232,6 +237,25 @@ static void form_read(char *dev, BOOL *boot, Config *c)
     v = 0; get(cy_sync, MUIA_Cycle_Active, &v); c->sync = v;
     v = 0; get(cy_case, MUIA_Cycle_Active, &v); c->case_ = v;
     v = 0; get(cy_charset, MUIA_Cycle_Active, &v); c->charset = v;
+    v = 1; get(c_meta, MUIA_Selected, &v); c->nometa = v == 0;
+}
+
+/* time zone menu: a zone writes its POSIX string, System empties the
+ * field, Custom leaves it for the user */
+static void do_tz_cycle(void)
+{
+    ULONG v = 0;
+    get(cy_tz, MUIA_Cycle_Active, &v);
+    if (v != 1) sset(s_tz, tz_val[v]);
+    if (v == 1) set(win, MUIA_Window_ActiveObject, (IPTR)s_tz);
+}
+
+/* string typed by hand: the menu follows it */
+static void do_tz_string(void)
+{
+    static char tmp[64];
+    scopy(tmp, sget(s_tz), sizeof(tmp));
+    nnset(cy_tz, MUIA_Cycle_Active, tz_index(trim(tmp)));
 }
 
 static void list_refresh(const char *keep_dev)
@@ -556,13 +580,16 @@ static Object *build_app(void)
     s_volume = mkstring(31, NULL, 'o');
     s_log = mkstring(127, NULL, 0);
     s_extra = mkstring(255, NULL, 0);
+    s_tz = mkstring(63, NULL, 0);
     dlog("build: cycles");
     cy_sync = mkcycle(sync_lab);
     cy_case = mkcycle(case_lab);
     cy_charset = mkcycle(charset_lab);
+    cy_tz = mkcycle(tz_lab);
     dlog("build: checkmarks");
     c_ro = KeyCheckMark(FALSE, 'r');
     c_boot = KeyCheckMark(FALSE, 'b');
+    c_meta = KeyCheckMark(TRUE, 'm');
     dlog("build: buttons");
     b_new = mkbutton("_New");
     b_mount = mkbutton("_Mount");
@@ -646,9 +673,13 @@ static Object *build_app(void)
             Child, Label2(nlab[N_PAR]),     Child, s_num[N_PAR],
             Child, Label2("Log file"),      Child, s_log,
             Child, Label2(nlab[N_NOTIFY]),  Child, s_num[N_NOTIFY],
-            Child, HSpace(0),               Child, HSpace(0),
+            Child, KeyLabel1("Amiga metadata", 'm'),
+            Child, HGroup, Child, c_meta, Child, HSpace(0), End,
             Child, Label2(nlab[N_UMASK]),   Child, s_num[N_UMASK],
             Child, HSpace(0),               Child, HSpace(0),
+            End,
+        Child, HGroup,
+            Child, Label2("Time zone"), Child, cy_tz, Child, s_tz,
             End,
         Child, HGroup, Child, Label2("Other options"), Child, s_extra, End,
         Child, HVSpace,
@@ -708,6 +739,13 @@ static Object *build_app(void)
     DoMethod(b_save, MUIM_Notify, MUIA_Pressed, FALSE, app, 2, MUIM_Application_ReturnID, ID_SAVE);
     DoMethod(lst, MUIM_Notify, MUIA_List_Active, MUIV_EveryTime,
              app, 2, MUIM_Application_ReturnID, ID_LIST);
+    DoMethod(cy_tz, MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime,
+             app, 2, MUIM_Application_ReturnID, ID_TZCY);
+    DoMethod(s_tz, MUIM_Notify, MUIA_String_Acknowledge, MUIV_EveryTime,
+             app, 2, MUIM_Application_ReturnID, ID_TZSTR);
+    set(c_meta, MUIA_ShortHelp, (IPTR)"Keep protection bits, comments and dates\n"
+        "in .uaem and _UAEFSDB.___ files, like the Amiga emulators");
+    set(s_tz, MUIA_ShortHelp, (IPTR)"POSIX TZ string; empty = time zone of the system");
     /* double click in the export list = choose */
     DoMethod(exp_lv, MUIM_Notify, MUIA_Listview_DoubleClick, TRUE,
              pop_export, 2, MUIM_Popstring_Close, TRUE);
@@ -730,6 +768,8 @@ static void main_loop(void)
         case ID_UNMOUNT: do_unmount(); break;
         case ID_DELETE:  do_delete(); break;
         case ID_SAVE:    do_save(); break;
+        case ID_TZCY:    do_tz_cycle(); break;
+        case ID_TZSTR:   do_tz_string(); break;
         }
         if (sigs) {
             sigs = Wait(sigs | SIGBREAKF_CTRL_C);

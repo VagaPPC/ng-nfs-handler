@@ -19,6 +19,7 @@
 #include <stdarg.h>
 
 #include "core.h"
+#include "tz.h"
 
 extern struct ExecBase *SysBase;
 
@@ -129,6 +130,53 @@ const char *sync_lab[]    = { "Default (NO)", "YES", "NO", NULL };
 const char *case_lab[]    = { "Default (INSENSITIVE)", "INSENSITIVE", "SENSITIVE", NULL };
 const char *charset_lab[] = { "Default (LATIN1)", "LATIN1", "RAW", NULL };
 
+const char *tz_lab[] = {
+    "System", "Custom",
+    "UTC",
+    "UK, Ireland, Portugal (GMT/BST)",
+    "Central Europe (CET/CEST)",
+    "Eastern Europe (EET/EEST)",
+    "Moscow (MSK)",
+    "India (IST)",
+    "China (CST)",
+    "Japan (JST)",
+    "Sydney, Melbourne (AEST/AEDT)",
+    "New Zealand (NZST/NZDT)",
+    "Brazil, Sao Paulo (-03)",
+    "US Eastern (EST/EDT)",
+    "US Central (CST/CDT)",
+    "US Mountain (MST/MDT)",
+    "US Pacific (PST/PDT)",
+    NULL
+};
+const char *tz_val[] = {
+    "", "",
+    "UTC0",
+    "GMT0BST,M3.5.0/1,M10.5.0",
+    "CET-1CEST,M3.5.0,M10.5.0/3",
+    "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "MSK-3",
+    "IST-5:30",
+    "CST-8",
+    "JST-9",
+    "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "NZST-12NZDT,M9.5.0,M4.1.0/3",
+    "<-03>3",
+    "EST5EDT,M3.2.0,M11.1.0",
+    "CST6CDT,M3.2.0,M11.1.0",
+    "MST7MDT,M3.2.0,M11.1.0",
+    "PST8PDT,M3.2.0,M11.1.0",
+    NULL
+};
+
+int tz_index(const char *tz)
+{
+    int i;
+    if (!tz[0]) return 0;
+    for (i = 2; tz_lab[i]; i++) if (ieq(tz, tz_val[i])) return i;
+    return 1;
+}
+
 static int pick(const char *v, const char **lab)
 {
     int i;
@@ -187,7 +235,7 @@ static void parse_startup(char *s, Config *c)
             /* "KEY VALUE" without '=' (ReadArgs accepts it) */
             static const char *keys[] = { "SERVER", "EXPORT", "VOLUME", "UID", "GID",
                 "TIMEOUT", "RSIZE", "CHARSET", "LOG", "CASE", "WSIZE", "SYNC", "UMASK",
-                "PAR", "NOTIFYPOLL", NULL };
+                "PAR", "NOTIFYPOLL", "TZ", "UAEMETA", NULL };
             int j;
             for (j = 0; keys[j] && !ieq(k, keys[j]); j++) ;
             if (keys[j] && i + 1 < n) v = tok[++i];
@@ -206,6 +254,8 @@ static void parse_startup(char *s, Config *c)
         else if (ieq(k, "NOTIFYPOLL")) scopy(c->notifypoll, v, SLEN);
         else if (ieq(k, "UMASK"))      scopy(c->umask, v, SLEN);
         else if (ieq(k, "LOG"))        scopy(c->log, v, sizeof(c->log));
+        else if (ieq(k, "TZ"))         scopy(c->tz, v, sizeof(c->tz));
+        else if (ieq(k, "UAEMETA"))    c->nometa = ieq(v, "NO") || ieq(v, "OFF");
         else if (ieq(k, "SYNC")    && (x = pick(v, sync_lab)) > 0)    c->sync = x;
         else if (ieq(k, "CASE")    && (x = pick(v, case_lab)) > 0)    c->case_ = x;
         else if (ieq(k, "CHARSET") && (x = pick(v, charset_lab)) > 0) c->charset = x;
@@ -285,6 +335,8 @@ static void make_startup(const Config *c, char *d, size_t n)
     if (c->sync)    add_opt(d, n, "SYNC", sync_lab[c->sync]);
     if (c->case_)   add_opt(d, n, "CASE", case_lab[c->case_]);
     if (c->charset) add_opt(d, n, "CHARSET", charset_lab[c->charset]);
+    add_opt(d, n, "TZ", c->tz);
+    if (c->nometa)  add_opt(d, n, "UAEMETA", "NO");
     add_opt(d, n, "LOG", c->log);
     if (c->ro) { if (d[0]) cat(d, n, " "); cat(d, n, "READONLY"); }
     if (c->extra[0]) { if (d[0]) cat(d, n, " "); cat(d, n, c->extra); }
@@ -504,6 +556,9 @@ const char *validate(const char *dev, const Config *c)
         !num_ok(c->pri, TRUE, FALSE))
         return "Advanced options: numbers only (or empty for the default).";
     if (!num_ok(c->umask, FALSE, TRUE)) return "UMASK is an octal number (for example 022).";
+    if (c->tz[0] && (!plain(c->tz) || !tz_set(c->tz)))
+        return "The time zone is not a valid POSIX TZ string\n"
+               "(for example CET-1CEST,M3.5.0,M10.5.0/3).";
     make_startup(c, st, sizeof(st));
     if (strlen(st) > 500) {
         sprintf(msg, "The options are too long (%ld characters, at most 500).",

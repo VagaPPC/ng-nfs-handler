@@ -1,0 +1,21 @@
+; Prove della revisione dei metadati (NG-nfs-handler, build 8).
+; Prima, sul server:  python3 prepara_uaem.py /exp/amigatest
+; Poi qui:            Execute revisione.amiga
+; Infine, sul server: python3 mostra_uaem.py /exp/amigatest/uaem/rev
+FailAt 21
+; 1) .uaem non valido: chiusura e SetDate non lo toccano
+Echo >>amigatest:uaem/rev/rotto.txt "riga in piu"
+SetDate amigatest:uaem/rev/rotto.txt 10-Ago-25 08:00:00
+; 2) _UAEFSDB.___ illeggibile: Protect riesce, metadati non toccati
+Protect amigatest:uaem/rev/bloccato/f.txt s ADD
+; 3) otto FileNote in parallelo nella stessa cartella
+Run >NIL: FileNote amigatest:uaem/rev/par/p1 "nota 1"
+Run >NIL: FileNote amigatest:uaem/rev/par/p2 "nota 2"
+Run >NIL: FileNote amigatest:uaem/rev/par/p3 "nota 3"
+Run >NIL: FileNote amigatest:uaem/rev/par/p4 "nota 4"
+Run >NIL: FileNote amigatest:uaem/rev/par/p5 "nota 5"
+Run >NIL: FileNote amigatest:uaem/rev/par/p6 "nota 6"
+Run >NIL: FileNote amigatest:uaem/rev/par/p7 "nota 7"
+Run >NIL: FileNote amigatest:uaem/rev/par/p8 "nota 8"
+Wait 3
+List amigatest:uaem/rev ALL

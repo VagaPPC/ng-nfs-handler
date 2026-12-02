@@ -37,6 +37,8 @@
 #include <proto/dos.h>
 #include <proto/locale.h>
 #include <proto/timer.h>
+#include <libraries/timezone.h>
+#include <proto/timezone.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -418,6 +420,79 @@ LONG plat_gmt_offset(void)
     }
     if (LocaleBase) IExec->CloseLibrary(LocaleBase);
     return off;
+}
+
+/* Regola POSIX "Mm.w.d/hh:mm:ss" dalla data (secondi dal 1978, ora locale)
+ * di un cambio d'ora: settimana 5 se e' l'ultima del mese. */
+static int tz_rule(char *b, int size, uint32 s)
+{
+    static const unsigned char md[12] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+    uint32 days = s / 86400, tod = s % 86400, d = days;
+    int y = 1978, m = 0, dim;
+    for (;;) {
+        int yl = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
+        if (d < (uint32)yl) break;
+        d -= yl; y++;
+    }
+    for (;;) {
+        dim = md[m] + (m == 1 && (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)));
+        if (d < (uint32)dim) break;
+        d -= dim; m++;
+    }
+    /* 1978-01-01 era domenica */
+    return snprintf(b, size, ",M%d.%d.%lu/%lu:%02lu:%02lu", m + 1,
+                    d + 8 > (uint32)dim ? 5 : (int)(d / 7) + 1,
+                    (unsigned long)(days % 7), (unsigned long)(tod / 3600),
+                    (unsigned long)(tod / 60 % 60), (unsigned long)(tod % 60));
+}
+
+static int tz_off(char *b, int size, int32 west_min)
+{
+    int32 w = west_min;             /* POSIX: a ovest positivo */
+    char sign = w < 0 ? '-' : '+';
+    if (w < 0) w = -w;
+    return snprintf(b, size, "%c%ld:%02ld", sign, (long)(w / 60), (long)(w % 60));
+}
+
+/* timezone.library (OS4.1): scostamenti solare/legale e date dei prossimi
+ * cambi d'ora, trasformate in regole Mm.w.d. Gli scostamenti sono minuti a
+ * OVEST di UTC come loc_GMTOffset (verificato: Europa centrale = 60). */
+int plat_tz_string(char *buf, int size, char *info, int isize)
+{
+    struct Library *TimezoneBase = IExec->OpenLibrary("timezone.library", 0);
+    struct TimezoneIFace *ITimezone = TimezoneBase ?
+        (struct TimezoneIFace *)IExec->GetInterface(TimezoneBase, "main", 1, NULL) : NULL;
+    int32 std = 0, dst = 0;
+    uint32 start = 0, end = 0;
+    int ok = 0, n;
+    uint32 got = 0;
+    if (isize > 0) info[0] = 0;
+    if (ITimezone) {
+        got = ITimezone->GetTimezoneAttrs(NULL, TZA_UTCOffsetSTD, &std,
+                                          TZA_UTCOffsetDST, &dst,
+                                          TZA_DSTStart, &start,
+                                          TZA_DSTEnd, &end, TAG_DONE);
+        snprintf(info, isize, "timezone.library %ld: tag=%lu std=%ld dst=%ld start=%lu end=%lu",
+                 (long)TimezoneBase->lib_Version, (unsigned long)got, (long)std,
+                 (long)dst, (unsigned long)start, (unsigned long)end);
+        if (got >= 2) {
+            n = snprintf(buf, size, "STD");
+            n += tz_off(buf + n, size - n, std);
+            /* timezone.library 53 da' dst == std anche con l'ora legale
+             * (verificato in Europa centrale): con le date dei cambi e'
+             * un'ora avanti, che e' il default POSIX (offset omesso) */
+            if (start && end) {
+                n += snprintf(buf + n, size - n, "DST");
+                if (dst != std) n += tz_off(buf + n, size - n, dst);
+                n += tz_rule(buf + n, size - n, start);
+                n += tz_rule(buf + n, size - n, end);
+            }
+            ok = n > 0 && n < size;
+        }
+        IExec->DropInterface((struct Interface *)ITimezone);
+    }
+    if (TimezoneBase) IExec->CloseLibrary(TimezoneBase);
+    return ok;
 }
 
 ULONG plat_eclock_open(struct Device *timer)

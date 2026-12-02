@@ -70,6 +70,13 @@ LONG plat_gmt_offset(void)
     return off;
 }
 
+int plat_tz_string(char *buf, int size, char *info, int isize)
+{
+    (void)buf; (void)size;
+    if (isize > 0) info[0] = 0;
+    return 0;           /* niente regole dell'ora legale nel sistema */
+}
+
 ULONG plat_eclock_open(struct Device *timer)
 {
     struct EClockVal ev;
