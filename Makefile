@@ -141,16 +141,22 @@ $(BUILD)/obj/$(PLAT_DIR)/start.o: $(PLAT_DIR)/start.s
 	@mkdir -p $(dir $@)
 	$(CC) $(CPUFLAGS) -c $< -o $@
 
-# Numero di build dell'handler: .buildnum (non nel repo) cresce di 1 quando
-# cambia un sorgente dell'handler; stesso numero per tutte le piattaforme
-# compilate dagli stessi sorgenti. Finisce nella stringa $VER.
+# Numeri di build: un file per programma (non nel repo) che cresce di 1
+# quando cambia uno dei suoi sorgenti; stesso numero per tutte le
+# piattaforme compilate dagli stessi sorgenti. Finisce nella stringa $VER.
+#   .buildnum          nfs-handler
+#   .buildnum-nfsprefs NFSPrefs
+#   .buildnum-nfsls    nfsls
+BUILDNUM_INC  = @n=$$(cat $@ 2>/dev/null || echo 0); echo $$((n + 1)) > $@; echo "$(1) build $$((n + 1))"
+buildnum_defs = -DBUILD_NUM=$(shell cat $(1)) -DBUILD_DATE='"$(shell date +%d.%m.%Y)"'
+
 BUILDNUM_FILE := .buildnum
 HANDLER_SRCS  := src/dos/nfs-handler.c src/dos/tz.c src/dos/tz.h src/dos/uaem.c src/dos/uaem.h \
                  src/platform/platform.h \
                  $(wildcard src/platform/*/*.c src/platform/*/*.s src/libc/minilibc.*)
 $(BUILDNUM_FILE): $(HANDLER_SRCS)
-	@n=$$(cat $@ 2>/dev/null || echo 0); echo $$((n + 1)) > $@; echo "nfs-handler build $$((n + 1))"
-BUILDNUM_DEFS = -DBUILD_NUM=$(shell cat $(BUILDNUM_FILE)) -DBUILD_DATE='"$(shell date +%d.%m.%Y)"'
+	$(call BUILDNUM_INC,nfs-handler)
+BUILDNUM_DEFS = $(call buildnum_defs,$(BUILDNUM_FILE))
 
 $(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/tz.h src/dos/uaem.h $(HANDLER_DEPS) $(BUILDNUM_FILE)
 	@mkdir -p $(dir $@)
@@ -205,18 +211,28 @@ $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
 	cd src/prefs && xxd -i mountlist.info > $(CURDIR)/$@
 
 # elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
-$(BUILD)/NFSPrefs: src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
-                   src/prefs/mui_stubs.c src/dos/tz.c src/dos/tz.h \
+PREFS_SRCS := src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
+              src/prefs/exports.c src/prefs/mui_stubs.c src/prefs/mountlist.info \
+              src/dos/tz.c src/dos/tz.h
+.buildnum-nfsprefs: $(PREFS_SRCS)
+	$(call BUILDNUM_INC,NFSPrefs)
+
+$(BUILD)/NFSPrefs: $(PREFS_SRCS) .buildnum-nfsprefs \
                    $(BUILD)/obj/mountlist_icon.h \
                    $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)
-	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj -Isrc/dos $(TOOL_LDFLAGS) -s -o $@ \
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj -Isrc/dos $(call buildnum_defs,.buildnum-nfsprefs) \
+	      $(TOOL_LDFLAGS) -s -o $@ \
 	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c src/dos/tz.c \
 	      $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a
 
 nfsls: $(BUILD)/nfsls
 
-$(BUILD)/nfsls: tools/nfsls/nfsls.c $(BUILD)/libnfs.a
-	$(CC) $(TOOL_CFLAGS) $(LIBNFS_INC) -DAROS -DHAVE_CONFIG_H $(TOOL_LDFLAGS) \
+.buildnum-nfsls: tools/nfsls/nfsls.c
+	$(call BUILDNUM_INC,nfsls)
+
+$(BUILD)/nfsls: tools/nfsls/nfsls.c .buildnum-nfsls $(BUILD)/libnfs.a
+	$(CC) $(TOOL_CFLAGS) $(LIBNFS_INC) -DAROS -DHAVE_CONFIG_H \
+	      $(call buildnum_defs,.buildnum-nfsls) $(TOOL_LDFLAGS) \
 	      -o $@ $< $(BUILD)/libnfs.a
 
 # ------------------------------------------------------------ clib4probe --
