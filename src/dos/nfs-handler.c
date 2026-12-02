@@ -175,6 +175,9 @@ struct Req {
     int               mnext;        /* prossima voce di dm->e da leggere */
     char             *mobj;         /* oggetto singolo: percorso */
     struct AMeta      meta;         /* oggetto singolo: risultato */
+    BOOL              meta_none;    /* oggetto singolo: di sicuro nessun .uaem
+                                     * e nessun record valido in _UAEFSDB.___ */
+    BOOL              m_nouaem;     /* oggetto singolo: .uaem assente */
     struct MWrite    *mw;           /* scrittura dei metadati */
     struct Req       *mw_qnext;     /* coda delle scritture dei metadati */
     char            **mlist;        /* DELETE di cartella: accessori da togliere */
@@ -689,6 +692,7 @@ struct DirMeta {
     uint64_t     fsdb_size, fsdb_mtime;
     uint32_t     fsdb_mnsec;
     BOOL         fsdb_need;
+    BOOL         fsdb_seen;     /* _UAEFSDB.___ nel listing (anche se illeggibile) */
 };
 
 struct MFetch {
@@ -869,8 +873,9 @@ static void dm_fetch_next(struct Req *r)
     if (r->mwait == 0) {
         int i, ok = 0;
         for (i = 0; i < dm->n; i++) ok += dm->e[i].m.has != 0;
-        plog("   meta %s: %ld .uaem (%ld validi)%s", dm->path, (long)dm->n, (long)ok,
-             dm->fsdb ? ", _UAEFSDB.___" : "");
+        if (dm->n || dm->fsdb_seen)
+            plog("   meta %s: %ld .uaem (%ld validi)%s", dm->path, (long)dm->n, (long)ok,
+                 dm->fsdb ? ", _UAEFSDB.___" : "");
         dm->stamp = now_secs();
         dm_store(dm);
         r->mcont(r);
@@ -899,6 +904,7 @@ static void mf_done(struct MFetch *f, int err)
     } else if (idx == -1) {
         if (!err) { r->dm->fsdb = f->buf; r->dm->fsdblen = f->len; f->buf = NULL; }
     } else if (idx == -2) {
+        r->m_nouaem = err == -2;                /* ENOENT */
         if (err || !uaem_parse((char *)f->buf, f->len, &r->meta)) {
             r->meta.has = 0;
             if (!err) plog("!! %s.uaem non valido, ignorato", r->mobj);
@@ -906,6 +912,9 @@ static void mf_done(struct MFetch *f, int err)
         }
     } else if (err || !fsdb_find(f->buf, f->len, f->name, &r->meta)) {
         r->meta.has = 0;
+        /* niente .uaem, e _UAEFSDB.___ assente o letto tutto senza record */
+        if (r->m_nouaem && (err == -2 || (!err && f->len < FSDB_MAX)))
+            r->meta_none = TRUE;
     }
     free(f->buf); free(f->name); free(f);
     if (idx >= -1) dm_fetch_next(r);
@@ -928,10 +937,11 @@ static void dm_load(struct Req *r, struct nfsdir *dir, const char *path,
         if (e->type == NF3REG && (uaem_base_len(e->name) > 0 || !strcmp(e->name, FSDB_NAME)))
             n++;
     nfs_rewinddir(nfs, dir);
-    if (!n) { dm_forget(path); cont(r); return; }
 
+    /* anche senza accessori (n == 0): la cache dice "nessun metadato" e
+     * Examine/Delete non devono cercarli file per file */
     dm = calloc(1, sizeof(*dm));
-    if (dm) { dm->path = strdup(path); dm->e = calloc(n, sizeof(*dm->e)); }
+    if (dm) { dm->path = strdup(path); dm->e = calloc(n ? n : 1, sizeof(*dm->e)); }
     if (!dm || !dm->path || !dm->e) {
         if (dm) { free(dm->path); free(dm->e); free(dm); }
         cont(r);
@@ -943,6 +953,7 @@ static void dm_load(struct Req *r, struct nfsdir *dir, const char *path,
         int bl;
         if (e->type != NF3REG) continue;
         if (!strcmp(e->name, FSDB_NAME)) {
+            dm->fsdb_seen = TRUE;
             dm->fsdb_size = e->size; dm->fsdb_mtime = e->mtime.tv_sec;
             dm->fsdb_mnsec = e->mtime_nsec;
             if (old && old->fsdb && old->fsdb_size == e->size &&
@@ -982,7 +993,21 @@ static void dm_load(struct Req *r, struct nfsdir *dir, const char *path,
     dm_fetch_next(r);
 }
 
-/* Oggetto singolo (Examine): metadati di path in r->meta, poi cont(r). */
+/* 1 se nel listing in cache name non ha di sicuro file accessori: nessun
+ * .uaem (neanche non valido) e nessun record valido in _UAEFSDB.___ letto
+ * per intero */
+static BOOL dm_no_sidecar(const struct DirMeta *dm, const char *name)
+{
+    int i;
+    for (i = 0; i < dm->n; i++)
+        if (!strcmp(dm->e[i].name, name)) return FALSE;
+    if (!dm->fsdb_seen) return TRUE;
+    return dm->fsdb && dm->fsdblen < FSDB_MAX &&
+           fsdb_find_off(dm->fsdb, dm->fsdblen, name, 1) < 0;
+}
+
+/* Oggetto singolo (Examine): metadati di path in r->meta, poi cont(r).
+ * r->meta_none = TRUE se di sicuro non ha file accessori. */
 static void meta_object(struct Req *r, const char *path, void (*cont)(struct Req *))
 {
     char *parent;
@@ -991,6 +1016,7 @@ static void meta_object(struct Req *r, const char *path, void (*cont)(struct Req
     const struct AMeta *m;
 
     r->meta.has = 0;
+    r->meta_none = r->m_nouaem = FALSE;
     r->mcont = cont;
     if (!opt_meta || !strcmp(path, "/") || nfs_destroying) { cont(r); return; }
     parent = parent_path(path);
@@ -998,6 +1024,7 @@ static void meta_object(struct Req *r, const char *path, void (*cont)(struct Req
     dm = dm_cached(parent);
     if (dm && now_secs() - dm->stamp <= META_TTL) {
         if ((m = dm_lookup(dm, base_name(path), &tmp))) r->meta = *m;
+        else r->meta_none = dm_no_sidecar(dm, base_name(path));
         free(parent);
         cont(r);
         return;
@@ -2853,8 +2880,11 @@ static void cb_delete_done(int err, struct nfs_context *n, void *data, void *pri
     if (err == -66 /* ENOTEMPTY, vedi map_err */ && opt_meta && !r->ival && stat_type(&r->st) == NF3DIR) {
         if (!nfs_opendir_async(nfs, r->path, cb_rmdir_scan, r)) return;
     }
-    if (!err) { nc_drop_tree(r->path); nc_note(r->path, FALSE); notify_touch(r->path); }
-    if (!err && opt_meta) {             /* via anche i suoi file accessori */
+    if (!err) {
+        nc_drop_tree(r->path); nc_note(r->path, FALSE); notify_touch(r->path);
+        if (stat_type(&r->st) == NF3DIR) dm_forget(r->path);
+    }
+    if (!err && opt_meta && !r->meta_none) {    /* via anche i suoi accessori */
         mw_new(r, MW_DELETE, r->path, NULL);
         mw_run(r, meta_done_ok);
         return;

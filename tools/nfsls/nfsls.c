@@ -25,8 +25,17 @@
 #include <proto/dos.h>
 #include <nfsc/libnfs.h>
 
+/* BUILD_NUM e BUILD_DATE dal Makefile (.buildnum-nfsls) */
+#ifndef BUILD_NUM
+#define BUILD_NUM 0
+#endif
+#ifndef BUILD_DATE
+#define BUILD_DATE "30.11.2026"
+#endif
+#define VSTR2(x) #x
+#define VSTR(x)  VSTR2(x)
 static const char verstag[] __attribute__((used)) =
-    "$VER: nfsls 1.2 (30.11.2026)";
+    "$VER: nfsls 1.2 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
 
 /* stack per libnfs: StackSwap() di exec in main(), non swapstack.o di
  * libnix (sposta lo stack a mano: sotto MorphOS blocchi casuali) */

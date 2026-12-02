@@ -1,0 +1,11 @@
+; Cancellazione in blocco con i metadati (NG-nfs-handler, build 9).
+; Prima, sul server:  python3 prepara_uaem.py /exp/amigatest
+; Poi qui:            Execute cancella.amiga
+; Infine, sul server: python3 mostra_uaem.py /exp/amigatest/uaem > uaem.txt
+; Atteso: uaem/del vuota anche sul server (niente .uaem ne' _UAEFSDB.___);
+; nel log i Delete dei file senza metadati senza letture di accessori.
+FailAt 21
+List amigatest:uaem/del ALL
+Delete amigatest:uaem/del/#? ALL QUIET
+Echo "Ora uaem/del deve essere vuota:"
+List amigatest:uaem/del ALL

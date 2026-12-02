@@ -61,8 +61,17 @@
 #define MAKE_ID(a,b,c,d) ((ULONG)(a)<<24 | (ULONG)(b)<<16 | (ULONG)(c)<<8 | (ULONG)(d))
 #endif
 
+/* BUILD_NUM e BUILD_DATE dal Makefile (.buildnum-nfsprefs) */
+#ifndef BUILD_NUM
+#define BUILD_NUM 0
+#endif
+#ifndef BUILD_DATE
+#define BUILD_DATE "02.12.2026"
+#endif
+#define VSTR2(x) #x
+#define VSTR(x)  VSTR2(x)
 static const char verstag[] __attribute__((used)) =
-    "$VER: NFSPrefs 0.3 (02.12.2026)";
+    "$VER: NFSPrefs 0.3 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
 
 extern struct ExecBase *SysBase;
 
