@@ -40,8 +40,12 @@ def main(argv):
                 with open(p, "rb") as f:
                     line += "\n      | " + f.read().decode("latin-1").rstrip("\n")
             if n == "_UAEFSDB.___":
-                with open(p, "rb") as f:
-                    data = f.read()
+                try:
+                    with open(p, "rb") as f:
+                        data = f.read()
+                except PermissionError:
+                    data = b""
+                    line += "\n      | (illeggibile)"
                 for off in range(0, len(data) - 599, 600):
                     r = data[off:off + 600]
                     v, m = struct.unpack(">BI", r[:5])

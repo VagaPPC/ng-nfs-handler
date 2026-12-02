@@ -176,6 +176,7 @@ struct Req {
     char             *mobj;         /* oggetto singolo: percorso */
     struct AMeta      meta;         /* oggetto singolo: risultato */
     struct MWrite    *mw;           /* scrittura dei metadati */
+    struct Req       *mw_qnext;     /* coda delle scritture dei metadati */
     char            **mlist;        /* DELETE di cartella: accessori da togliere */
     int               mlist_n, mlist_i;
     /* misure (solo con LOG=) */
@@ -1406,6 +1407,7 @@ struct MWrite {
     UBYTE *fsdb;                    /* _UAEFSDB.___ attuale */
     long   fsdblen;
     BOOL   have_fsdb;
+    int    rderr;                   /* lettura fallita (non ENOENT): non si scrive */
     struct AMeta nw;                /* risultato (MW_SET: valori da scrivere) */
     BOOL   had;                     /* l'oggetto aveva metadati (MW_DELETE) */
     BOOL   need;
@@ -1511,7 +1513,10 @@ static void cb_mw_stat(int err, struct nfs_context *n, void *data, void *priv)
 static void mw_got(struct Req *r, int idx, int err, UBYTE **buf, long len)
 {
     struct MWrite *w = r->mw;
-    if (!err && idx == -5) {
+    if (!err && idx == -6 && len >= FSDB_MAX) err = -27;    /* EFBIG: troncato */
+    if (err && err != -2) {
+        if (!w->rderr) w->rderr = err;  /* non si sa cosa c'e': meglio non scrivere */
+    } else if (!err && idx == -5) {
         w->have_uaem = TRUE;
         if (!uaem_parse((char *)*buf, len, &w->cur)) w->cur.has = 0;
     } else if (!err && idx == -6) {
@@ -1589,6 +1594,42 @@ static void mw_compute(struct MWrite *w)
     }
 }
 
+/* "path.uaem.tmp" */
+static char *uaem_tmp_path(const char *path)
+{
+    char *u = uaem_path(path, NULL), *t = u ? malloc(strlen(u) + 5) : NULL;
+    if (t) { strcpy(t, u); strcat(t, ".tmp"); }
+    free(u);
+    return t;
+}
+
+/* cancella p (ENOENT non conta), poi il passo successivo */
+static void mw_unlink(struct Req *r, char *p)
+{
+    if (!p || nfs_destroying || nfs_unlink_async(nfs, p, cb_mw_simple, r)) {
+        free(p);
+        mw_fail(r, -5);
+        return;
+    }
+    free(p);
+}
+
+/* Una scrittura dei metadati alla volta: due nella stessa cartella
+ * leggerebbero lo stesso _UAEFSDB.___ e accoderebbero il record allo
+ * stesso posto. Le altre aspettano qui (sono rare e brevi). */
+static struct Req *mw_busy, *mw_qhead, *mw_qtail;
+
+static void mw_next(void)
+{
+    struct Req *r;
+    if (mw_busy || !(r = mw_qhead)) return;
+    mw_qhead = r->mw_qnext;
+    if (!mw_qhead) mw_qtail = NULL;
+    r->mw_qnext = NULL;
+    mw_busy = r;
+    mw_step(r);
+}
+
 static void mw_step(struct Req *r)
 {
     struct MWrite *w = r->mw;
@@ -1606,10 +1647,19 @@ static void mw_step(struct Req *r)
         /* fallthrough */
     case 1:
         w->step = 2;
+        if (w->rderr) {                 /* non si sa cosa c'e': si lascia tutto */
+            plog("!! metadati %s: lettura fallita (%s), non modificati", w->path,
+                 mini_errstr(-w->rderr));
+            w->step = 99;
+            mw_step(r);
+            return;
+        }
         if (w->have_st) w->isdir = stat_type(&w->st) == NF3DIR;
         mw_compute(w);
-        /* chiusura di un file senza metadati: niente da fare */
-        if ((w->op == MW_CLOSE || w->op == MW_DATE) && !w->had && !w->need && !w->have_uaem) {
+        /* chiusura o SetDate: niente da fare su un file senza metadati, e un
+         * .uaem non valido resta com'e' (come Amiberry) */
+        if ((w->op == MW_CLOSE || w->op == MW_DATE) &&
+            ((w->have_uaem && !w->cur.has) || (!w->had && !w->need))) {
             w->step = 99;
             mw_step(r);
             return;
@@ -1618,15 +1668,11 @@ static void mw_step(struct Req *r)
     case 2:                             /* .uaem: scrittura o cancellazione */
         w->step = 3;
         if (w->need) {
-            p = uaem_path(w->path, NULL);
-            if (p) { char *t = malloc(strlen(p) + 5); if (t) { strcpy(t, p); strcat(t, ".tmp"); } free(p); p = t; }
-            mw_put(r, p, (UBYTE *)w->line, w->linelen, 0, TRUE, TRUE);
+            mw_put(r, uaem_tmp_path(w->path), (UBYTE *)w->line, w->linelen, 0, TRUE, TRUE);
             return;
         }
         if (w->have_uaem) {
-            p = uaem_path(w->path, NULL);
-            if (!p || nfs_destroying || nfs_unlink_async(nfs, p, cb_mw_simple, r)) { free(p); mw_fail(r, -5); return; }
-            free(p);
+            mw_unlink(r, uaem_path(w->path, NULL));
             return;
         }
         /* fallthrough */
@@ -1634,9 +1680,8 @@ static void mw_step(struct Req *r)
         w->step = 4;
         if (w->need) {
             char *dst = uaem_path(w->path, NULL);
-            p = dst ? malloc(strlen(dst) + 5) : NULL;
-            if (p) { strcpy(p, dst); strcat(p, ".tmp"); }
-            if (!p || nfs_destroying || nfs_rename_async(nfs, p, dst, cb_mw_simple, r)) {
+            p = uaem_tmp_path(w->path);
+            if (!p || !dst || nfs_destroying || nfs_rename_async(nfs, p, dst, cb_mw_simple, r)) {
                 free(p); free(dst); mw_fail(r, -5); return;
             }
             free(p); free(dst);
@@ -1662,9 +1707,7 @@ static void mw_step(struct Req *r)
     case 5:                             /* nessun record valido: via il file */
         w->step = 6;
         if (!w->need && w->recoff >= 0 && !fsdb_count_valid(w->fsdb, w->fsdblen)) {
-            p = join_path(w->parent, FSDB_NAME);
-            if (!p || nfs_destroying || nfs_unlink_async(nfs, p, cb_mw_simple, r)) { free(p); mw_fail(r, -5); return; }
-            free(p);
+            mw_unlink(r, join_path(w->parent, FSDB_NAME));
             return;
         }
         /* fallthrough */
@@ -1677,7 +1720,9 @@ static void mw_step(struct Req *r)
             if (w->need || w->had)
                 plog("   meta %s: %s%s", w->path, w->need ? "scritti" : "tolti",
                      err ? " (errore)" : "");
-            cont(r, err);
+            if (mw_busy == r) mw_busy = NULL;
+            cont(r, err);               /* puo' liberare r, o avviarne un'altra */
+            mw_next();
         }
         return;
     }
@@ -1706,6 +1751,12 @@ static void mw_run(struct Req *r, void (*cont)(struct Req *, int))
     if (!strcmp(r->mw->path, "/")) { cont(r, 0); return; }
     r->mw->cont = cont;
     r->mw->step = 0;
+    if (mw_busy) {                      /* in coda */
+        if (mw_qtail) mw_qtail->mw_qnext = r; else mw_qhead = r;
+        mw_qtail = r;
+        return;
+    }
+    mw_busy = r;
     mw_step(r);
 }
 
@@ -2333,10 +2384,18 @@ static void cb_open(int err, struct nfs_context *n, void *data, void *priv)
     end_req(r, DOSTRUE, 0);
 }
 
+/* Bit D tolto nei metadati (.uaem / _UAEFSDB.___): l'oggetto non si
+ * cancella ne' si sovrascrive, come con FFS e Amiberry. Senza metadati il
+ * D segue solo il permesso Unix e decide il server. */
+static BOOL meta_delete_protected(const struct Req *r)
+{
+    return (r->meta.has & AM_PROT) && (r->meta.prot & FIBF_DELETE);
+}
+
 /* file che esiste gia' (r->st); MODE_NEWFILE: r->meta letto */
 static void open_existing(struct Req *r)
 {
-    if (r->omode == OPEN_NEW && (r->meta.has & AM_PROT) && (r->meta.prot & FIBF_DELETE)) {
+    if (r->omode == OPEN_NEW && meta_delete_protected(r)) {
         end_req(r, DOSFALSE, ERROR_DELETE_PROTECTED);
         return;
     }
@@ -2863,15 +2922,6 @@ static void cb_flush(int err, struct nfs_context *n, void *data, void *priv)
 }
 
 /* --- DELETE_OBJECT --- */
-
-/* Bit D tolto nei metadati (.uaem / _UAEFSDB.___): l'oggetto non si
- * cancella ne' si sovrascrive, come con FFS e Amiberry. Senza metadati il
- * D segue solo il permesso Unix e decide il server. */
-static BOOL meta_delete_protected(const struct Req *r)
-{
-    return (r->meta.has & AM_PROT) && (r->meta.prot & FIBF_DELETE);
-}
-
 static void del_checked(struct Req *r)
 {
     if (meta_delete_protected(r)) { end_req(r, DOSFALSE, ERROR_DELETE_PROTECTED); return; }

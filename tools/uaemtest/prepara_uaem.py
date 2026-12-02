@@ -27,6 +27,10 @@ List <volume>:uaem/fsdb
   e1.txt       -s--rwe-  data NFS             : nota E-UAE
   e2.txt       ----rw-d  data NFS (record non valido: ignorato)
   e3.txt       ----r-e-  02-Feb-22 02:02:02   : vince il .uaem
+List <volume>:uaem/rev   (prove della revisione, vedi revisione.amiga)
+  rotto.txt    ----rw-d  data NFS (.uaem non valido)
+  bloccato     Dir  (_UAEFSDB.___ illeggibile: chmod 000)
+  par          Dir  (p1..p8 per le scritture in parallelo)
 """
 
 T = 1704110400  # 2024-01-01 12:00:00 UTC
@@ -79,9 +83,21 @@ def main(argv):
         rec(1, 0x00, "e3.txt", "e3.txt", "perde"))
     put(os.path.join(fs, "e3.txt.uaem"), b"----r-e- 2022-02-02 02:02:02.00 vince il .uaem\n")
 
+    # revisione: .uaem non valido, _UAEFSDB.___ illeggibile, scritture parallele
+    rev = os.path.join(base, "rev")
+    os.makedirs(os.path.join(rev, "bloccato"))
+    os.makedirs(os.path.join(rev, "par"))
+    put(os.path.join(rev, "rotto.txt"), b"prova\n")
+    put(os.path.join(rev, "rotto.txt.uaem"), b"spazzatura\n")
+    put(os.path.join(rev, "bloccato", "f.txt"), b"prova\n")
+    put(os.path.join(rev, "bloccato", "_UAEFSDB.___"), rec(1, 0x40, "altro", "altro", "da non toccare"))
+    for i in range(1, 9):
+        put(os.path.join(rev, "par", "p%d" % i), b"prova\n")
+
     for root, dirs, files in os.walk(base):
         for n in files + dirs:
             os.utime(os.path.join(root, n), (T, T))
+    os.chmod(os.path.join(rev, "bloccato", "_UAEFSDB.___"), 0)
     print("Creata", base)
     print(ATTESO)
     return 0
