@@ -1,4 +1,4 @@
-NG-nfs-handler 1.1.2 -- NFS client filesystem handler for AmigaOS
+NG-nfs-handler 1.2.0 -- NFS client filesystem handler for AmigaOS
 =================================================================
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a

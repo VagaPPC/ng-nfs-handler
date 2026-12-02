@@ -2,7 +2,7 @@ Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
 Uploader:     VagaPPC (Benedetto Lorello)
 Type:         comm/net
-Version:      1.1.2
+Version:      1.2.0
 Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
@@ -51,8 +51,20 @@ Features
   - OS4 and MorphOS: 64-bit packets, files larger than 4 GB
   - OS4: options also as tooltypes in the icon of the mountlist
   - TIMEOUT option: Mount gives up on an unreachable server
+  - Amiga metadata (HSPA bits, RWED, comments, dates) kept in .uaem and
+    _UAEFSDB.___ files, compatible with Amiberry, FS-UAE, WinUAE and
+    E-UAE (UAEMETA option)
+  - TZ option: time zone with daylight saving time per date (POSIX TZ),
+    or timezone.library on OS4
   - NFSPrefs: MUI tool to create, mount and unmount volumes, with server
-    search and export list
+    search, export list, time zone and metadata settings
+
+New in 1.2.0
+  - Amiga metadata in .uaem / _UAEFSDB.___ (read and write), delete
+    protection (D bit) enforced like FFS
+  - time zone with daylight saving time (TZ option)
+  - NFSPrefs 0.3: time zone menu and "Amiga metadata" switch
+  - build number in the version string of nfs-handler, NFSPrefs, nfsls
 
 Tested on a Vampire V4 (Roadshow 4.364), in Amiberry, on an AmigaOne
 X5000 (AmigaOS 4.1 FE, clib4 2.5), on a Mac mini G4 (MorphOS 3.21) and
