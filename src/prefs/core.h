@@ -22,11 +22,18 @@ typedef struct {
     char par[SLEN], notifypoll[SLEN], umask[SLEN];
     char stack[SLEN], pri[SLEN];
     char log[128], extra[256];
+    char tz[64];                    /* POSIX TZ, "" = from the system */
     int  sync, case_, charset;      /* 0 = default (not written) */
     BOOL ro;
+    BOOL nometa;                    /* UAEMETA=NO */
 } Config;
 
 extern const char *sync_lab[], *case_lab[], *charset_lab[];
+
+/* time zones of the Advanced page: tz_lab[0] = "System", tz_lab[1] =
+ * "Custom", then the zones; tz_val[i] is the POSIX string of tz_lab[i] */
+extern const char *tz_lab[], *tz_val[];
+int tz_index(const char *tz);       /* index in tz_lab for a TZ string */
 
 typedef struct {
     char   label[160];          /* row of the list, set by the interface */

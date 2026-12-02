@@ -16,6 +16,9 @@ on ApolloOS (AROS 68k) on a Vampire V4. A native port to AROS i386 is planned.
 - NFSv3 over TCP, based on [libnfs](https://github.com/sahlberg/libnfs) 8.1.0
   (vendored, unmodified)
 - read/write: files, directories, rename, delete, protection, dates, links
+- Amiga protection bits (HSPA), comments and dates kept in `.uaem` and
+  `_UAEFSDB.___` files, compatible with WinUAE, FS-UAE, Amiberry and E-UAE
+- time zone with daylight saving time per date (POSIX `TZ`, or the system's)
 - case-insensitive names (optional), Latin-1 ⇄ UTF-8 name conversion with
   reversible `%XX` escapes
 - DOS notification (StartNotify) by polling

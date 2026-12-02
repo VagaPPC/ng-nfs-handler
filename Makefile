@@ -206,11 +206,11 @@ $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
 
 # elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
 $(BUILD)/NFSPrefs: src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
-                   src/prefs/mui_stubs.c \
+                   src/prefs/mui_stubs.c src/dos/tz.c src/dos/tz.h \
                    $(BUILD)/obj/mountlist_icon.h \
                    $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)
-	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj $(TOOL_LDFLAGS) -s -o $@ \
-	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c \
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj -Isrc/dos $(TOOL_LDFLAGS) -s -o $@ \
+	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c src/dos/tz.c \
 	      $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a
 
 nfsls: $(BUILD)/nfsls
