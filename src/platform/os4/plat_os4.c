@@ -33,10 +33,12 @@
 #include <dos/obsolete.h>
 #include <devices/timer.h>
 #include <libraries/locale.h>
+#include <intuition/intuition.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/locale.h>
 #include <proto/timer.h>
+#include <proto/intuition.h>
 #include <libraries/timezone.h>
 #include <proto/timezone.h>
 
@@ -362,6 +364,67 @@ BOOL plat_volume_rename(struct DosList *vol, const char *name)
     ok = IDOS->RenameDosEntry(vol, (STRPTR)name) != 0;
     IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
     return ok;
+}
+
+/* ----------------------------------------------------------- requester -- */
+
+static struct Library        *IntuiBase;
+static struct IntuitionIFace *IIntui;
+static struct Window         *req_win;
+static struct EasyStruct      req_es;
+
+ULONG plat_req_open(const char *title, const char *text, const char *gadgets)
+{
+    struct Window *w;
+    if (req_win) return 1UL << req_win->UserPort->mp_SigBit;
+    if (!IntuiBase) IntuiBase = IExec->OpenLibrary("intuition.library", 50);
+    if (IntuiBase && !IIntui)
+        IIntui = (struct IntuitionIFace *)IExec->GetInterface(IntuiBase, "main", 1, NULL);
+    if (!IIntui) return 0;
+    memset(&req_es, 0, sizeof(req_es));
+    req_es.es_StructSize   = sizeof(req_es);
+    req_es.es_Title        = (STRPTR)title;
+    req_es.es_TextFormat   = (STRPTR)text;
+    req_es.es_GadgetFormat = (STRPTR)gadgets;
+    w = IIntui->BuildEasyRequestArgs(NULL, &req_es, 0, NULL);
+    if (!w || w == (struct Window *)1) return 0;    /* 1: nessuna finestra */
+    req_win = w;
+    return 1UL << w->UserPort->mp_SigBit;
+}
+
+int plat_req_poll(void)
+{
+    int32 r;
+    if (!req_win) return -1;
+    r = IIntui->SysReqHandler(req_win, NULL, FALSE);
+    if (r == -2) return -1;                         /* ancora nessuna scelta */
+    IIntui->FreeSysRequest(req_win);
+    req_win = NULL;
+    return r < 0 ? 0 : (int)r;
+}
+
+void plat_req_close(void)
+{
+    if (req_win) { IIntui->FreeSysRequest(req_win); req_win = NULL; }
+}
+
+BOOL plat_lang_it(void)
+{
+    BOOL it = FALSE;
+    struct Library *LocaleBase = IExec->OpenLibrary("locale.library", 50);
+    struct LocaleIFace *ILocale = LocaleBase ?
+        (struct LocaleIFace *)IExec->GetInterface(LocaleBase, "main", 1, NULL) : NULL;
+    if (ILocale) {
+        struct Locale *loc = ILocale->OpenLocale(NULL);
+        if (loc) {
+            const char *n = (const char *)loc->loc_LanguageName;
+            it = n && (n[0] | 32) == 'i' && (n[1] | 32) == 't' && (n[2] | 32) == 'a';
+            ILocale->CloseLocale(loc);
+        }
+        IExec->DropInterface((struct Interface *)ILocale);
+    }
+    if (LocaleBase) IExec->CloseLibrary(LocaleBase);
+    return it;
 }
 
 void plat_disk_event(BOOL inserted)

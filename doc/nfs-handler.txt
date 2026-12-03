@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.0 -- NFS client filesystem handler for AmigaOS
+NG-nfs-handler 1.2.1 -- NFS client filesystem handler for AmigaOS
 =================================================================
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
@@ -180,6 +180,19 @@ StackSize = 65536 (the OS4/ and MOS/ example mountlists already do).
   TIMEOUT=10         seconds before an NFS request fails. It is also how
                      long the mount waits for an unreachable server before
                      giving up with "No disk present" (Retry tries again).
+  HARD=NO            (default) when the server stops answering (network
+                     down, server off), the request fails after TIMEOUT
+                     seconds, the volume becomes "unreachable" and the
+                     handler opens one requester "The NFS server does not
+                     answer" (Retry/Cancel). Meanwhile further requests
+                     fail at once ("object not found"), so nothing waits;
+                     the handler checks the server every few seconds and
+                     the volume works again by itself (the requester
+                     closes). Retry checks at once; Cancel stops the
+                     checks until the next access to the volume.
+                     HARD=YES: requests wait without limit until the
+                     server answers (like a "hard" NFS mount on Linux),
+                     no requester.
   NOTIFYPOLL=4       seconds between notification polls (0 = disable
                      DOS notification)
   TZ=rules           time zone as a POSIX TZ string, e.g.
@@ -267,6 +280,14 @@ with "write protected".
     files are reopened automatically. If the server host is completely
     unreachable, the mount gives up after TIMEOUT seconds with the same
     requester.
+  - Network down (e.g. Miami offline) while mounted: the first request
+    fails after TIMEOUT seconds and the handler shows its requester (see
+    HARD above); until the server is reachable again requests fail at
+    once. A copy running at that moment fails with an error. Files left
+    open work again when the network is back. The free space and the
+    root of the volume are answered from memory (refreshed in the
+    background), so Workbench, file requesters and programs that ask all
+    volumes for their free space never wait for the network.
 
 Amiga metadata files (UAEMETA=YES)
 
@@ -352,3 +373,9 @@ version uses clib4 (BSD 3-Clause, see Docs/COPYING.clib4). The complete
 source code is in the Source/ drawer of the archive.
 
 Copyright (C) 2026 VagaPPC (Benedetto Lorello)
+
+
+11. Special thanks
+------------------
+
+kaffeine, AlfredONE, aCube and SkIzZoLfs.

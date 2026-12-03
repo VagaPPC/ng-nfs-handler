@@ -57,6 +57,21 @@ uint64_t plat_eclock_read(void);
  * fallita. Con fd < 0 aspetta solo i segnali. */
 int plat_wait(int fd, int events, ULONG *sigs);
 
+/* Requester dell'handler che non lo blocca (BuildEasyRequest sullo
+ * schermo pubblico predefinito): uno alla volta. plat_req_open ritorna il
+ * segnale da aspettare (0 se non si e' potuto aprire; se e' gia' aperto
+ * ritorna il suo segnale). title, text (formato EasyRequest: '%' va
+ * scritto "%%") e gadgets devono restare validi finche' e' aperto.
+ * plat_req_poll: -1 nessuna scelta ancora (o niente requester), altrimenti
+ * il pulsante scelto (1 il primo... 0 l'ultimo) e il requester e' chiuso.
+ * plat_req_close lo chiude senza scelta. */
+ULONG plat_req_open(const char *title, const char *text, const char *gadgets);
+int   plat_req_poll(void);
+void  plat_req_close(void);
+
+/* TRUE se la lingua di sistema (locale.library) e' l'italiano. */
+BOOL plat_lang_it(void);
+
 /* Evento globale "disco inserito/tolto" (IECLASS_DISKINSERTED/REMOVED),
  * da mandare dopo aver aggiunto/tolto il volume: il Workbench aggiorna
  * le icone. */

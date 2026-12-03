@@ -235,7 +235,7 @@ static void parse_startup(char *s, Config *c)
             /* "KEY VALUE" without '=' (ReadArgs accepts it) */
             static const char *keys[] = { "SERVER", "EXPORT", "VOLUME", "UID", "GID",
                 "TIMEOUT", "RSIZE", "CHARSET", "LOG", "CASE", "WSIZE", "SYNC", "UMASK",
-                "PAR", "NOTIFYPOLL", "TZ", "UAEMETA", NULL };
+                "PAR", "NOTIFYPOLL", "TZ", "UAEMETA", "HARD", NULL };
             int j;
             for (j = 0; keys[j] && !ieq(k, keys[j]); j++) ;
             if (keys[j] && i + 1 < n) v = tok[++i];
