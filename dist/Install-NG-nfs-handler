@@ -1,4 +1,4 @@
-; $VER: Install-NG-nfs-handler 1.2.0 (02.12.2026)
+; $VER: Install-NG-nfs-handler 1.2.1 (03.12.2026)
 ;
 ; Script per Installer: AmigaOS 3.x, AmigaOS 4.1, MorphOS, AROS 68k.
 ; Livello utente sempre Expert, qualunque livello scelga l'utente: in
@@ -217,7 +217,16 @@
 ; ------------------------------------------------------------ NFSPrefs --
 ; un solo binario 68k per tutti i sistemi, richiede MUI 3.8 (V19; Zune su
 ; AROS)
-(set #mui (>= (getversion "muimaster.library") (* 19 65536)))
+; getversion vuole un percorso: senza, cerca il file nella cartella
+; corrente e da' 0. MUI 5 sta in MUI:Libs (aggiunta a LIBS: in
+; User-Startup); OS4 e MorphOS lo hanno in LIBS:. Infine, se e' gia'
+; aperta, la versione in memoria.
+(set #muiv (getversion "LIBS:muimaster.library"))
+(if (and (< #muiv (* 19 65536)) (exists "MUI:Libs/muimaster.library" (noreq)))
+  (set #muiv (getversion "MUI:Libs/muimaster.library")))
+(if (< #muiv (* 19 65536))
+  (set #muiv (getversion "muimaster.library" (resident))))
+(set #mui (>= #muiv (* 19 65536)))
 (if (not #mui)
   (message
     (if #it

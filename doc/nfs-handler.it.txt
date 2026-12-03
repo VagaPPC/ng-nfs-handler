@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.0 -- handler per filesystem NFS su AmigaOS
+NG-nfs-handler 1.2.1 -- handler per filesystem NFS su AmigaOS
 =============================================================
 
 NG-nfs-handler monta le condivisioni NFS di un server Linux (o di qualsiasi
@@ -183,6 +183,19 @@ mountlist di esempio in OS4/ e MOS/ lo fanno già).
   TIMEOUT=10         secondi prima che una richiesta NFS fallisca. È anche
                      il tempo che il mount aspetta un server irraggiungibile
                      prima di arrendersi con "Nessun disco" (Riprova ritenta)
+  HARD=NO            (predefinito) quando il server non risponde più (rete
+                     giù, server spento) la richiesta fallisce dopo TIMEOUT
+                     secondi, il volume diventa "non raggiungibile" e
+                     l'handler apre un solo requester "Il server NFS non
+                     risponde" (Riprova/Annulla). Intanto le richieste
+                     successive falliscono subito ("oggetto non trovato"),
+                     così niente resta in attesa; l'handler controlla il
+                     server ogni pochi secondi e il volume torna a
+                     funzionare da solo (il requester si chiude). Riprova
+                     controlla subito; Annulla sospende i controlli fino
+                     al prossimo accesso al volume. HARD=YES: le richieste
+                     aspettano senza limite che il server risponda (come
+                     un mount NFS "hard" su Linux), senza requester.
   NOTIFYPOLL=4       secondi tra un controllo delle notifiche e l'altro
                      (0 = notifiche DOS disattivate)
   TZ=regole          fuso orario come stringa POSIX TZ, ad es.
@@ -274,6 +287,15 @@ scritture falliscono con "protetto in scrittura".
     aperti vengono riaperti da soli. Se il server è del tutto
     irraggiungibile, il mount si arrende dopo TIMEOUT secondi con lo stesso
     requester.
+  - Rete giù (ad es. Miami offline) a volume montato: la prima richiesta
+    fallisce dopo TIMEOUT secondi e l'handler mostra il suo requester
+    (vedi HARD sopra); finché il server non è di nuovo raggiungibile le
+    richieste falliscono subito. Una copia in corso in quel momento
+    fallisce con errore. I file rimasti aperti tornano a funzionare con
+    la rete. Lo spazio libero e la radice del volume hanno risposta dalla
+    memoria (aggiornata in sottofondo): Workbench, requester dei file e
+    programmi che chiedono lo spazio libero a tutti i volumi non aspettano
+    mai la rete.
 
 File di metadati Amiga (UAEMETA=YES)
 
@@ -362,3 +384,9 @@ AmigaOS 4.1 usa clib4 (BSD 3-Clause, vedi Docs/COPYING.clib4). Il codice
 sorgente completo è nel cassetto Source/ dell'archivio.
 
 Copyright (C) 2026 VagaPPC (Benedetto Lorello)
+
+
+11. Ringraziamenti speciali
+---------------------------
+
+kaffeine, AlfredONE, aCube e SkIzZoLfs.

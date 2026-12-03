@@ -18,10 +18,12 @@
 #include <devices/input.h>
 #include <devices/inputevent.h>
 #include <libraries/locale.h>
+#include <intuition/intuition.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/locale.h>
 #include <proto/timer.h>
+#include <proto/intuition.h>
 
 #include "platform.h"
 
@@ -147,6 +149,62 @@ void plat_detach(struct DeviceNode *dn, struct MsgPort *port, struct DosPacket *
 }
 
 /* OS3: l'evento si scrive su input.device (IND_WRITEEVENT) */
+/* ----------------------------------------------------------- requester -- */
+
+struct IntuitionBase *IntuitionBase;
+static struct Window *req_win;
+static struct EasyStruct req_es;
+
+ULONG plat_req_open(const char *title, const char *text, const char *gadgets)
+{
+    struct Window *w;
+    if (req_win) return 1UL << req_win->UserPort->mp_SigBit;
+    if (!IntuitionBase)
+        IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 37);
+    if (!IntuitionBase) return 0;
+    req_es.es_StructSize   = sizeof(req_es);
+    req_es.es_Flags        = 0;
+    req_es.es_Title        = (UBYTE *)title;
+    req_es.es_TextFormat   = (UBYTE *)text;
+    req_es.es_GadgetFormat = (UBYTE *)gadgets;
+    w = BuildEasyRequestArgs(NULL, &req_es, 0, NULL);
+    if (!w || w == (struct Window *)1) return 0;    /* 1: nessuna finestra */
+    req_win = w;
+    return 1UL << w->UserPort->mp_SigBit;
+}
+
+int plat_req_poll(void)
+{
+    LONG r;
+    if (!req_win) return -1;
+    r = SysReqHandler(req_win, NULL, FALSE);
+    if (r == -2) return -1;                         /* ancora nessuna scelta */
+    FreeSysRequest(req_win);
+    req_win = NULL;
+    return r < 0 ? 0 : (int)r;
+}
+
+void plat_req_close(void)
+{
+    if (req_win) { FreeSysRequest(req_win); req_win = NULL; }
+}
+
+BOOL plat_lang_it(void)
+{
+    BOOL it = FALSE;
+    struct Library *LocaleBase = OpenLibrary((CONST_STRPTR)"locale.library", 38);
+    if (LocaleBase) {
+        struct Locale *loc = OpenLocale(NULL);
+        if (loc) {
+            const char *n = (const char *)loc->loc_LanguageName;
+            it = n && (n[0] | 32) == 'i' && (n[1] | 32) == 't' && (n[2] | 32) == 'a';
+            CloseLocale(loc);
+        }
+        CloseLibrary(LocaleBase);
+    }
+    return it;
+}
+
 void plat_disk_event(BOOL inserted)
 {
     struct MsgPort  *mp = CreateMsgPort();
