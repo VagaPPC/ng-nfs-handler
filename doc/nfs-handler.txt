@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.1 -- NFS client filesystem handler for AmigaOS
+NG-nfs-handler 1.2.2 -- NFS client filesystem handler for AmigaOS
 =================================================================
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
@@ -208,6 +208,10 @@ StackSize = 65536 (the OS4/ and MOS/ example mountlists already do).
                      ones the Amiga emulators use (see section 7)
   UAEMETA=NO         no metadata files: H, S, P, A and comments are
                      accepted and discarded, as in earlier versions
+  UAEFSDB=NO         (default) write metadata only in name.uaem; existing
+                     _UAEFSDB.___ files are still read. UAEFSDB=YES: also
+                     write _UAEFSDB.___, for directories shared with E-UAE
+                     (see section 7)
   LOG=file           write a debug log (every DOS packet, NFS calls and
                      timings). Use RAM:, not a network volume. Slow!
 
@@ -302,12 +306,18 @@ Amiga metadata files (UAEMETA=YES)
     _UAEFSDB.___  one per directory, records with bits and comment
                   (UAE and E-UAE on Unix)
 
-  - Both are read; when both describe a file, name.uaem wins. Both are
-    written: Protect, SetComment, SetDate, Rename and Delete update them.
-  - They are created only when needed: when the file has a comment, one
-    of H, S, P, A, or R, W, E, D different from ----rwed (or ----r-e-
-    for files). They are removed when they are no longer needed, so a
-    normal volume gets no extra files.
+  - Both are read; when both describe a file, name.uaem wins.
+    Protect, SetComment, SetDate, Rename and Delete write name.uaem;
+    _UAEFSDB.___ is written too only with UAEFSDB=YES. Without it an old
+    _UAEFSDB.___ record is left as it is (name.uaem wins) and is cleared
+    when the file no longer needs metadata.
+  - They are created only when needed: when the object has a comment,
+    one of H, S, P, A, or bits that the Unix permissions cannot hold. R,
+    W and E of a file are the owner's r, w and x on the server and D
+    follows W: only W and D different (e.g. ----rwe-) need a metadata
+    file. Directories need one unless they are ----rwed. They are
+    removed when they are no longer needed, so a normal volume gets no
+    extra files.
   - They are hidden from the Amiga; names ending in ".uaem" and the name
     "_UAEFSDB.___" cannot be created ("invalid name"). A directory that
     contains only metadata files counts as empty and can be deleted.
@@ -323,8 +333,10 @@ Amiga metadata files (UAEMETA=YES)
     without a .uaem (fixed in later versions); NG-nfs-handler shows what
     is really on the server.
   - Cost: each directory listing with metadata files reads them once
-    (kept for 5 seconds); each change costs a few NFS calls. New files
-    without bits or comments cost nothing extra.
+    (kept for 5 seconds); each change costs a few NFS calls. Files and
+    directories created by the handler are known to have no metadata
+    files for 60 seconds, so copying many files (also with Copy CLONE)
+    costs nothing extra unless they get comments or H, S, P, A bits.
 
 
 8. Troubleshooting

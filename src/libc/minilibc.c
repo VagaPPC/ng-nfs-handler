@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "minilibc.h"
 
@@ -443,11 +444,14 @@ int sprintf(char *d, const char *f, ...)
 
 /* ----------------------------------------------------------------- varie */
 
-/* Secondi dal 1970 (ora locale: libnfs lo usa solo per i timeout) */
-long time(long *t)
+/* Secondi dal 1970 (ora locale: libnfs lo usa solo per i timeout).
+ * Va dichiarata con time_t come nell'SDK: su MorphOS time_t e' a 64 bit e
+ * libnfs legge il risultato da due registri; con "long" la meta' bassa era
+ * un valore a caso e le richieste "scadevano" dopo pochi millisecondi. */
+time_t time(time_t *t)
 {
     struct DateStamp ds;
-    long s;
+    time_t s;
     DateStamp(&ds);
     s = ds.ds_Days * 86400 + ds.ds_Minute * 60 + ds.ds_Tick / TICKS_PER_SECOND
         + 252460800;

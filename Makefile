@@ -73,6 +73,14 @@ ifeq ($(PLATFORM),aros)
 $(error PLATFORM=aros non ancora implementato)
 endif
 
+# Questo Makefile compila da Linux con i compilatori incrociati; sull'Amiga
+# si usa Makefile.amiga.
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+ifeq ($(wildcard $(CC)),)
+$(error compilatore $(CC) non trovato. Sull'Amiga: make -f Makefile.amiga)
+endif
+endif
+
 # ---------------------------------------------------------------- target --
 
 # ---------------------------------------------------------------- libnfs --
@@ -327,7 +335,7 @@ distdir:
 	cp dist/Install-NG-nfs-handler dist/Install-NG-nfs-handler.info $(DIST_DIR)/
 	python3 tools/txt2guide.py doc/nfs-handler.txt $(DIST_DIR)/Docs/nfs-handler.guide
 	python3 tools/txt2guide.py doc/nfs-handler.it.txt $(DIST_DIR)/Docs/nfs-handler.it.guide
-	git ls-files -z -- Makefile README.md COPYING src tools libnfs test doc dist | \
+	git ls-files -z -- Makefile Makefile.amiga README.md COPYING src tools libnfs test doc dist | \
 	    xargs -0 cp --parents -t $(DIST_DIR)/Source/
 
 dist: distdir
