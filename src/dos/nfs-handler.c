@@ -84,7 +84,7 @@ typedef struct timerequest timereq_t;
 #endif
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
-#define HANDLER_VERSION "nfs-handler 1.2.1 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
+#define HANDLER_VERSION "nfs-handler 1.2.2 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */
@@ -185,6 +185,7 @@ struct Req {
     /* misure (solo con LOG=) */
     ULONG             m_rpc0;       /* contatore RPC alla partenza */
     uint64_t          m_t0;         /* EClock alla partenza */
+    ULONG             t_start;      /* now_secs() alla partenza */
 };
 
 enum { OPEN_OLD, OPEN_NEW, OPEN_RW };
@@ -260,6 +261,7 @@ static BOOL   opt_case_sensitive;
 static BOOL   opt_sync, opt_readonly;
 static BOOL   opt_meta = TRUE;      /* UAEMETA: .uaem e _UAEFSDB.___ */
 static BOOL   opt_hard;             /* HARD=YES: richieste ritentate senza limite */
+static BOOL   opt_fsdb;             /* UAEFSDB=YES: scrive anche _UAEFSDB.___ (E-UAE) */
 
 /* Server non raggiungibile (rete giu', server spento): dopo il primo
  * timeout le richieste che vanno al server falliscono subito con
@@ -276,6 +278,19 @@ static ULONG  probe_tick;           /* battito dell'ultimo controllo */
  * il DOS non trasforma in requester (ERROR_NO_DISK lo farebbe, a ogni
  * accesso); il requester lo mostra l'handler, uno solo */
 #define NET_DOWN_ERR ERROR_OBJECT_NOT_FOUND
+
+/* Solo una richiesta SCADUTA (nessuna risposta entro TIMEOUT) vuol dire
+ * server irraggiungibile. Una connessione caduta (il server Linux chiude
+ * le connessioni NFS inattive dopo qualche minuto, poi errore sul socket o
+ * richieste annullate dal reset del contesto) non lo e': le richieste si
+ * rifanno da sole dopo il rimount. Prima aprivano il requester per un
+ * attimo e fallivano con "oggetto non trovato". */
+static BOOL   err_timeout;          /* ultimo map_err: richiesta scaduta */
+static BOOL   drop_reset;           /* connessione caduta: reset nel loop */
+static BOOL   exiting;              /* uscita: niente piu' richieste rifatte */
+static ULONG  replays;              /* richieste rifatte senza un successo */
+static ULONG  root_t0, sv_t0;       /* partenza degli aggiornamenti in sottofondo */
+#define MAX_REPLAYS 16
 
 /* Radice e spazio libero dalla memoria: Lock("NFS0:") e Info() hanno
  * sempre risposta subito, anche senza rete. Chi interroga tutti i volumi
@@ -398,6 +413,7 @@ static void log_packet(struct DosPacket *pkt)
 /* errno (negativo da libnfs) -> codice errore DOS */
 static LONG map_err(int err)
 {
+    err_timeout = err == -4 && !nfs_destroying;     /* EINTR fuori dal reset */
     if (err < 0) err = -err;
     switch (err) {
     case 2:  return ERROR_OBJECT_NOT_FOUND;         /* ENOENT */
@@ -747,6 +763,14 @@ static ULONG now_secs(void)
     return d.ds_Days * 86400 + d.ds_Minute * 60 + d.ds_Tick / TICKS_PER_SECOND;
 }
 
+/* 1 se path e' a o sta dentro a */
+static BOOL path_under(const char *path, const char *a)
+{
+    size_t n = strlen(a);
+    if (strncmp(path, a, n)) return FALSE;
+    return !path[n] || path[n] == '/' || !strcmp(a, "/");
+}
+
 static void dm_unref(struct DirMeta *dm)
 {
     int i;
@@ -767,13 +791,115 @@ static struct DirMeta *dm_cached(const char *path)
 }
 
 /* toglie dalla cache i metadati di path (cambiati, o niente piu' accessori) */
+static void oc_forget(const char *path);
+
 static void dm_forget(const char *path)
 {
     int i;
+    oc_forget(path);
     for (i = 0; i < DM_SLOTS; i++)
         if (dmcache[i] && !strcmp(dmcache[i]->path, path)) {
             dm_unref(dmcache[i]);
             dmcache[i] = NULL;
+        }
+}
+
+/* --- oggetti appena creati dall'handler ----------------------------------
+ * Un file o una cartella creati qui non hanno file accessori (.uaem, record
+ * in _UAEFSDB.___), e nemmeno quello che sta dentro una cartella nuova.
+ * Per FRESH_TTL secondi Examine, Protect, SetDate, FileNote vuoto e la
+ * chiusura non li cercano: copiare molti file non costa piu' decine di
+ * RPC ciascuno. Quando l'handler ne scrive i metadati, li rinomina o li
+ * cancella, la voce (e le cartelle che la contengono) si dimentica. */
+#define FRESH_TTL   60                      /* secondi */
+#define FRESH_SLOTS 32
+
+static struct { char *path; ULONG t; } fresh[FRESH_SLOTS];
+
+static void fresh_add(const char *path)
+{
+    ULONG now = now_secs();
+    int i, slot = 0;
+    if (!opt_meta) return;
+    for (i = 0; i < FRESH_SLOTS; i++) {
+        if (!fresh[i].path || now - fresh[i].t > FRESH_TTL) { slot = i; break; }
+        if (fresh[i].t - fresh[slot].t > 0x7FFFFFFFUL) slot = i;   /* il piu' vecchio */
+    }
+    free(fresh[slot].path);
+    fresh[slot].path = strdup(path);
+    fresh[slot].t = now;
+}
+
+/* 1 se path (o una sua cartella) e' stato creato qui da poco */
+static BOOL fresh_is(const char *path)
+{
+    ULONG now = now_secs();
+    int i;
+    for (i = 0; i < FRESH_SLOTS; i++)
+        if (fresh[i].path && now - fresh[i].t <= FRESH_TTL && path_under(path, fresh[i].path))
+            return TRUE;
+    return FALSE;
+}
+
+/* dimentica path, cio' che contiene e (up) le cartelle che lo contengono */
+static void fresh_drop(const char *path, BOOL up)
+{
+    int i;
+    for (i = 0; i < FRESH_SLOTS; i++)
+        if (fresh[i].path && (path_under(fresh[i].path, path) ||
+                              (up && path_under(path, fresh[i].path)))) {
+            free(fresh[i].path);
+            fresh[i].path = NULL;
+        }
+}
+
+/* --- metadati di oggetti singoli (Examine) -------------------------------
+ * Copy e DOpus esaminano le cartelle che contengono cio' che copiano dopo
+ * ogni file: senza memoria ogni Examine cercava di nuovo nome.uaem e
+ * _UAEFSDB.___ (assenti). Il risultato vale META_TTL secondi, come il
+ * listing; le scritture dei metadati lo dimenticano (dm_forget). */
+#define OC_SLOTS 16
+
+static struct { char *path; ULONG t; BOOL none; struct AMeta m; } ocache[OC_SLOTS];
+
+static void oc_store(const char *path, const struct AMeta *m, BOOL none)
+{
+    ULONG now = now_secs();
+    int i, slot = 0;
+    for (i = 0; i < OC_SLOTS; i++) {
+        if (!ocache[i].path || !strcmp(ocache[i].path, path) ||
+            now - ocache[i].t > META_TTL) { slot = i; break; }
+        if (ocache[i].t - ocache[slot].t > 0x7FFFFFFFUL) slot = i;
+    }
+    free(ocache[slot].path);
+    ocache[slot].path = strdup(path);
+    ocache[slot].t = now;
+    ocache[slot].none = none;
+    ocache[slot].m = *m;
+}
+
+static BOOL oc_get(const char *path, struct AMeta *m, BOOL *none)
+{
+    ULONG now = now_secs();
+    int i;
+    for (i = 0; i < OC_SLOTS; i++)
+        if (ocache[i].path && !strcmp(ocache[i].path, path)) {
+            if (now - ocache[i].t > META_TTL) return FALSE;
+            *m = ocache[i].m;
+            *none = ocache[i].none;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/* dimentica path e tutto cio' che contiene */
+static void oc_forget(const char *path)
+{
+    int i;
+    for (i = 0; i < OC_SLOTS; i++)
+        if (ocache[i].path && path_under(ocache[i].path, path)) {
+            free(ocache[i].path);
+            ocache[i].path = NULL;
         }
 }
 
@@ -952,7 +1078,12 @@ static void mf_done(struct MFetch *f, int err)
     free(f->buf); free(f->name); free(f);
     if (idx >= -1) dm_fetch_next(r);
     else if (idx == -4) meta_obj_fsdb(r);
-    else r->mcont(r);
+    else {
+        /* risultato certo: .uaem o record validi, o di sicuro nessuno */
+        if (r->mobj && (r->meta.has || r->meta_none))
+            oc_store(r->mobj, &r->meta, r->meta_none);
+        r->mcont(r);
+    }
 }
 
 /* Dopo l'opendir di path: metadati del listing in r->dm, poi cont(r). Il
@@ -1052,6 +1183,8 @@ static void meta_object(struct Req *r, const char *path, void (*cont)(struct Req
     r->meta_none = r->m_nouaem = FALSE;
     r->mcont = cont;
     if (!opt_meta || !strcmp(path, "/") || nfs_destroying) { cont(r); return; }
+    if (fresh_is(path)) { r->meta_none = TRUE; cont(r); return; }
+    if (oc_get(path, &r->meta, &r->meta_none)) { cont(r); return; }
     parent = parent_path(path);
     if (!parent) { cont(r); return; }
     dm = dm_cached(parent);
@@ -1467,6 +1600,7 @@ struct MWrite {
     UBYTE *fsdb;                    /* _UAEFSDB.___ attuale */
     long   fsdblen;
     BOOL   have_fsdb;
+    BOOL   fsdb_read;               /* letto, o di sicuro assente */
     int    rderr;                   /* lettura fallita (non ENOENT): non si scrive */
     struct AMeta nw;                /* risultato (MW_SET: valori da scrivere) */
     BOOL   had;                     /* l'oggetto aveva metadati (MW_DELETE) */
@@ -1491,6 +1625,7 @@ static void mw_free(struct MWrite *w)
 }
 
 static void mw_step(struct Req *r);
+static BOOL fsdb_absent(const char *dir);
 
 static void mw_fail(struct Req *r, int err)
 {
@@ -1700,7 +1835,11 @@ static void mw_step(struct Req *r)
         w->isdir = FALSE;
         r->mwait = 0;
         mf_start(r, uaem_path(w->path, NULL), -5, UAEM_MAX, NULL);
-        mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+        if (fsdb_absent(w->parent)) w->fsdb_read = TRUE;
+        else if (opt_fsdb) {
+            w->fsdb_read = TRUE;
+            mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+        }
         if (!w->have_st && w->op != MW_DELETE && !nfs_destroying &&
             !nfs_stat64_async(nfs, w->path, cb_mw_stat, r)) r->mwait++;
         if (r->mwait) return;
@@ -1715,6 +1854,20 @@ static void mw_step(struct Req *r)
             return;
         }
         if (w->have_st) w->isdir = stat_type(&w->st) == NF3DIR;
+        if (!w->fsdb_read) {
+            /* Senza UAEFSDB=YES _UAEFSDB.___ si legge solo se serve: per i
+             * valori di partenza (niente .uaem valido) o per annullare il
+             * record del nome quando il .uaem non serve piu'. Se si scrive
+             * il .uaem il record vecchio resta: il .uaem prevale. */
+            BOOL rd = !(w->have_uaem && w->cur.has);
+            if (!rd) { mw_compute(w); rd = !w->need; }
+            w->fsdb_read = TRUE;
+            if (rd) {
+                r->mwait = 0;
+                mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+                if (r->mwait) { w->step = 1; return; }
+            }
+        }
         mw_compute(w);
         /* chiusura o SetDate: niente da fare su un file senza metadati, e un
          * .uaem non valido resta com'e' (come Amiberry) */
@@ -1750,6 +1903,7 @@ static void mw_step(struct Req *r)
         /* fallthrough */
     case 4:                             /* _UAEFSDB.___ */
         w->step = 5;
+        if (w->need && !opt_fsdb) goto mw_end;      /* resta com'e' */
         if (w->need) {
             long off = w->recoff >= 0 ? w->recoff
                      : w->have_fsdb ? (w->fsdblen / FSDB_RECSIZE) * FSDB_RECSIZE : 0;
@@ -1772,6 +1926,7 @@ static void mw_step(struct Req *r)
         }
         /* fallthrough */
     default:
+    mw_end:
         dm_forget(w->parent);
         if (!w->finished) {             /* una sola volta */
             void (*cont)(struct Req *, int) = w->cont;
@@ -1786,6 +1941,13 @@ static void mw_step(struct Req *r)
         }
         return;
     }
+}
+
+/* 1 se il listing recente di dir dice che _UAEFSDB.___ non c'e' */
+static BOOL fsdb_absent(const char *dir)
+{
+    struct DirMeta *dm = dm_cached(dir);
+    return dm && now_secs() - dm->stamp <= META_TTL && !dm->fsdb_seen;
 }
 
 /* Prepara r->mw per path (st: attributi gia' noti, o NULL). */
@@ -1809,6 +1971,23 @@ static void mw_run(struct Req *r, void (*cont)(struct Req *, int))
     if (!opt_meta) { cont(r, 0); return; }
     if (!r->mw) { cont(r, -12); return; }
     if (!strcmp(r->mw->path, "/")) { cont(r, 0); return; }
+    if (fresh_is(r->mw->path)) {
+        struct MWrite *w = r->mw;
+        struct AMeta b;
+        BOOL plain = TRUE;
+        memset(&b, 0, sizeof(b));
+        switch (w->op) {
+        case MW_PROT:
+            b.prot = w->prot & 0xff;
+            plain = !meta_needed(&b, w->have_st && stat_type(&w->st) == NF3DIR);
+            break;
+        case MW_COMMENT: plain = !w->comment[0]; break;
+        case MW_DELETE:  fresh_drop(w->path, FALSE); break;
+        case MW_SET:     plain = FALSE; break;
+        }
+        if (plain) { cont(r, 0); return; }
+    }
+    fresh_drop(r->mw->path, TRUE);      /* da qui puo' avere file accessori */
     r->mw->cont = cont;
     r->mw->step = 0;
     if (mw_busy) {                      /* in coda */
@@ -1860,6 +2039,7 @@ static struct Req *new_req(struct DosPacket *pkt)
     struct Req *r = calloc(1, sizeof(*r));
     if (!r) { reply_err(pkt, ERROR_NO_FREE_STORE); return NULL; }
     r->pkt = pkt;
+    r->t_start = now_secs();
     active_reqs++;
     if (opt_log && eclock_freq) { r->m_rpc0 = rpc_calls; r->m_t0 = plat_eclock_read(); }
     return r;
@@ -1944,19 +2124,49 @@ static void probe_failed(void)
     if (retry_pending) { retry_pending = FALSE; show_req(); }
 }
 
+/* EINTR da libnfs = scaduta, ma su MorphOS arriva anche dopo pochi ms
+ * (build 19: "richiesta scaduta" dopo 20-45 ms): conta come scaduta solo
+ * se dalla partenza e' passato (quasi) TIMEOUT, altrimenti come caduta. */
+static BOOL real_timeout(ULONG t0)
+{
+    ULONG el = now_secs() - t0, min = opt_timeout > 2 ? opt_timeout - 1 : 1;
+    if (!err_timeout) return FALSE;
+    if (el >= min) return TRUE;
+    plog("!! EINTR dopo %lu s (TIMEOUT=%ld): %s", (unsigned long)el, (long)opt_timeout,
+         nfs ? nfs_get_error(nfs) : "-");
+    return FALSE;
+}
+
 static void end_req(struct Req *r, LONG res1, LONG res2)
 {
-    /* richiesta scaduta o connessione caduta (map_err: rete giu') */
-    if (res2 == ERROR_NO_DISK && mstate == MS_READY && !opt_hard) {
-        set_net_down("richiesta scaduta");
-        res2 = NET_DOWN_ERR;
+    BOOL requeue = FALSE;
+    /* rete giu' (map_err): richiesta scaduta o connessione caduta */
+    if (res2 == ERROR_NO_DISK && (mstate == MS_READY || nfs_destroying) && !opt_hard) {
+        if (real_timeout(r->t_start)) {
+            set_net_down("richiesta scaduta");
+            res2 = NET_DOWN_ERR;
+        } else if (r->pkt && !exiting && replays < MAX_REPLAYS) {
+            /* connessione caduta: si rifa' dopo il rimount */
+            replays++;
+            requeue = TRUE;
+            if (!nfs_destroying) drop_reset = TRUE;
+        } else if (r->pkt) {
+            res2 = NET_DOWN_ERR;        /* niente requester del DOS */
+        }
     }
+    err_timeout = FALSE;
+    if (!res2 && res1) replays = 0;
     if (opt_log && eclock_freq && r->pkt) {
         uint64_t t1 = plat_eclock_read();
         plog("   %4ld: rpc=%lu t=%lums", (long)r->pkt->dp_Type,
              (unsigned long)(rpc_calls - r->m_rpc0),
              (unsigned long)((t1 - r->m_t0) * 1000 / eclock_freq));
     }
+    if (requeue) {
+        plog("   %ld: connessione caduta, richiesta rifatta dopo il rimount",
+             (long)r->pkt->dp_Type);
+        AddTail(&pending, &r->pkt->dp_Link->mn_Node);
+    } else
 #ifdef __amigaos4__
     if (r->pkt && r->is64) reply64(r->pkt, res2 == 0 ? -1LL : 0LL, res2);
     else
@@ -2497,6 +2707,7 @@ static void cb_open(int err, struct nfs_context *n, void *data, void *priv)
                              : map_err_op(err, ERROR_WRITE_PROTECTED));
         return;
     }
+    if (r->oflags & O_CREAT) fresh_add(r->path);     /* file nuovo */
     f = calloc(1, sizeof(*f));
     if (!f) {
         nfs_close_async(nfs, data, cb_ignore, NULL);
@@ -2988,6 +3199,8 @@ static void cb_delete_done(int err, struct nfs_context *n, void *data, void *pri
     if (!err) {
         nc_drop_tree(r->path); nc_note(r->path, FALSE); notify_touch(r->path);
         if (stat_type(&r->st) == NF3DIR) dm_forget(r->path);
+        fresh_drop(r->path, FALSE);
+        oc_forget(r->path);
     }
     if (!err && opt_meta && !r->meta_none) {    /* via anche i suoi accessori */
         mw_new(r, MW_DELETE, r->path, NULL);
@@ -3087,6 +3300,7 @@ static void cb_mkdir_done(int err, struct nfs_context *n, void *data, void *priv
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     nc_note(r->path, TRUE);
     notify_touch(r->path);
+    fresh_add(r->path);
     if (nfs_stat64_async(nfs, r->path, cb_lock, r))
         end_req(r, DOSFALSE, ERROR_NO_DISK);
 }
@@ -3130,6 +3344,12 @@ static void cb_rename_done(int err, struct nfs_context *n, void *data, void *pri
     notify_touch(r->src);
     notify_touch(r->path);
     rename_paths(r->src, r->path);
+    /* arriva con i suoi accessori (anche quelli dentro, se cartella): la
+     * destinazione e le cartelle nuove che la contengono non valgono piu';
+     * il vecchio nome si dimentica in mw_run */
+    fresh_drop(r->path, TRUE);
+    oc_forget(r->src);
+    oc_forget(r->path);
     if (opt_meta) {                     /* i metadati seguono il nome */
         mw_new(r, MW_DELETE, r->src, NULL);
         mw_run(r, rename_meta_out);
@@ -3440,14 +3660,17 @@ static void cb_root_refresh(int err, struct nfs_context *n, void *data, void *pr
         root_ok = TRUE;
         root_tick = ticks;
     } else if (map_err(err) == ERROR_NO_DISK && mstate == MS_READY) {
-        set_net_down("aggiornamento della radice scaduto");
+        if (real_timeout(root_t0)) set_net_down("aggiornamento della radice scaduto");
+        else if (!nfs_destroying) drop_reset = TRUE;
     }
+    err_timeout = FALSE;
 }
 
 static void refresh_root(void)
 {
     if (root_busy || !nfs || mstate != MS_READY || net_down || nfs_destroying ||
         ticks - root_tick < CACHE_TICKS) return;
+    root_t0 = now_secs();
     if (!nfs_stat64_async(nfs, "/", cb_root_refresh, NULL)) root_busy = TRUE;
 }
 
@@ -3460,14 +3683,17 @@ static void cb_sv_refresh(int err, struct nfs_context *n, void *data, void *priv
         sv_ok = TRUE;
         sv_tick = ticks;
     } else if (map_err(err) == ERROR_NO_DISK && mstate == MS_READY) {
-        set_net_down("aggiornamento dello spazio libero scaduto");
+        if (real_timeout(sv_t0)) set_net_down("aggiornamento dello spazio libero scaduto");
+        else if (!nfs_destroying) drop_reset = TRUE;
     }
+    err_timeout = FALSE;
 }
 
 static void refresh_sv(void)
 {
     if (sv_busy || !nfs || mstate != MS_READY || net_down || nfs_destroying ||
         ticks - sv_tick < CACHE_TICKS) return;
+    sv_t0 = now_secs();
     if (!nfs_statvfs64_async(nfs, "/", cb_sv_refresh, NULL)) sv_busy = TRUE;
 }
 
@@ -4167,8 +4393,8 @@ static char *dupstr(const char *s) { return s ? strdup(s) : NULL; }
 #define OPT_TEMPLATE "SERVER/A,EXPORT/A,VOLUME/K,UID/K/N,GID/K/N," \
                      "TIMEOUT/K/N,RSIZE/K/N,CHARSET/K,LOG/K,CASE/K," \
                      "WSIZE/K/N,SYNC/K,UMASK/K,READONLY/S,PAR/K/N,NOTIFYPOLL/K/N," \
-                     "TZ/K,UAEMETA/K,HARD/K"
-#define OPT_COUNT    19
+                     "TZ/K,UAEMETA/K,HARD/K,UAEFSDB/K"
+#define OPT_COUNT    20
 
 static const char *icon_path;          /* icona letta (per il log) */
 static char        icon_args[512];     /* opzioni prese dall'icona */
@@ -4444,6 +4670,7 @@ static BOOL parse_startup(LONG st, const char *tooltypes)
     opt_tz  = dupstr((char *)a[16]);
     if (a[17]) opt_meta = !streqi((char *)a[17], "NO") && !streqi((char *)a[17], "OFF");
     if (a[18]) opt_hard = streqi((char *)a[18], "YES") || streqi((char *)a[18], "ON");
+    if (a[19]) opt_fsdb = streqi((char *)a[19], "YES") || streqi((char *)a[19], "ON");
     if (a[9]) opt_case_sensitive = streqi((char *)a[9], "SENSITIVE");
     if (a[10]) opt_wsize = *(LONG *)a[10];
     if (a[11]) opt_sync = streqi((char *)a[11], "YES");
@@ -4663,7 +4890,8 @@ void handler_main(const struct HandlerStartup *hs)
              opt_timeout, opt_case_sensitive ? "SENSITIVE" : "INSENSITIVE",
              opt_raw_charset ? "RAW" : "LATIN1", opt_sync ? "YES" : "NO",
              opt_readonly ? "si" : "no", opt_notifypoll, opt_par, (unsigned long)opt_umask);
-        plog("   uaemeta=%s hard=%s", opt_meta ? "YES" : "NO", opt_hard ? "YES" : "NO");
+        plog("   uaemeta=%s uaefsdb=%s hard=%s", opt_meta ? "YES" : "NO",
+             opt_fsdb ? "YES" : "NO", opt_hard ? "YES" : "NO");
         /* per confrontare con i registri di un eventuale crash di un client */
         plog("   indirizzi: processo=%08lx porta=%08lx devnode=%08lx volnode=%08lx",
              (unsigned long)me, (unsigned long)pktport, (unsigned long)devnode,
@@ -4726,6 +4954,12 @@ void handler_main(const struct HandlerStartup *hs)
         }
 
         if (lost) connection_lost("errore sul socket");
+        if (drop_reset) {
+            drop_reset = FALSE;
+            if (mstate == MS_READY) connection_lost("richiesta fallita");
+        }
+        /* richieste rifatte dopo una connessione caduta: rimount */
+        if (mstate == MS_IDLE && !net_down && !IsListEmpty(&pending)) start_mount();
 
         if (req_sig && (sigs & req_sig)) handle_req();
 
@@ -4826,6 +5060,7 @@ void handler_main(const struct HandlerStartup *hs)
      * Workbench, se riceve la risposta mentre il device sparisce, si tiene
      * la porta dell'handler e la usa decine di secondi dopo l'uscita (Grim
      * Reaper con la porta di un'istanza gia' uscita, shutdown.script). */
+    exiting = TRUE;                     /* le richieste annullate non si rifanno */
     if (fail_pending(ERROR_DEVICE_NOT_MOUNTED) > 0) {
         int i;
         plog("   risposto alle richieste in attesa, pausa di 1 s");

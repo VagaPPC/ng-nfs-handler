@@ -230,6 +230,9 @@ int meta_needed(const struct AMeta *m, int isdir)
 {
     long allowed = ~m->prot & 0x0f;                 /* RWED concessi */
     if (m->comment[0] || (m->prot & 0xf0)) return 1;
-    if (allowed == 0x0f) return 0;                  /* ----rwed */
-    return isdir || allowed != 0x0a;                /* ----r-e- solo per i file */
+    if (isdir) return allowed != 0x0f;              /* cartelle: sempre rwx su Unix */
+    /* File: R, W, E diventano i bit rwx del proprietario e tornano uguali
+     * (unix_to_prot); D segue W. Serve il .uaem solo se W e D differiscono.
+     * Un file Unix 0644 (----rw-d) ricopiato con i suoi bit non ne crea. */
+    return !(allowed & 0x04) != !(allowed & 0x01);
 }

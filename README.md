@@ -5,7 +5,7 @@ a Linux server) as a normal AmigaDOS volume: put `nfs-handler` in `L:`, mount
 it with a mountlist, unmount it with `NFSDismount` (AmigaOS 3.x, MorphOS) or
 `C:Dismount` (AmigaOS 4.1).
 
-**Status: 1.2.1.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1, MorphOS and AROS
+**Status: 1.2.2.** Works on AmigaOS 3.x (68020+), AmigaOS 4.1, MorphOS and AROS
 68k / ApolloOS (with the AmigaOS 3.x binary).
 Verified on a Vampire V4 with Roadshow, in Amiberry, on an
 AmigaOne X5000 (AmigaOS 4.1 FE, clib4), on a Mac mini G4 (MorphOS 3.21) and
@@ -49,6 +49,25 @@ with the official SDK, set `MOS_PREFIX` if it is not in `/opt/ppc-morphos`.
     make PLATFORM=mos handler  # build/mos/nfs-handler
     make dist                  # build/NG-nfs-handler.lha: OS3, OS4, MorphOS binaries, docs, sources
 
+### Building on the Amiga
+
+`Makefile.amiga` builds natively with GNU make and the Unix environment of
+each SDK (sh, mkdir, rm, cp, cat): bebbo's gcc on AmigaOS 3.x, the
+AmigaOS 4.1 SDK with clib4, the official MorphOS SDK. The platform is
+detected with `uname`, or given with `PLATFORM=`.
+
+    make -f Makefile.amiga                  # os3: nfs-handler, NFSPrefs, nfsls, NFSDismount, NotifyTest, pktlog-handler
+    make -f Makefile.amiga PLATFORM=os4     # build/os4/nfs-handler (OS4_SDK=SDK: by default)
+    make -f Makefile.amiga PLATFORM=mos     # build/mos/nfs-handler
+
+NFSPrefs and the tools are 68k programs (they also run on OS4 and MorphOS)
+and are built only with the 68k gcc. On AmigaOS 4.1 gcc must know
+`-mcrt=clib4` (adtools gcc 11 or later); older SDK compilers stop with
+"Invalid C runtime library". Options: `CC=` (default `gcc`),
+`LIBDIRS="-L..."` if gcc does not find libamiga/libnix, `BUILD_NUM=` and
+`BUILD_DATE=` for the version string. The release archive (`make dist`) is
+made on Linux only.
+
 ## Layout
 
 | Path | Content |
@@ -59,7 +78,7 @@ with the official SDK, set `MOS_PREFIX` if it is not in `/opt/ppc-morphos`.
 | `src/libc/` | minimal libc used by the handler |
 | `src/prefs/` | NFSPrefs: MUI interface (`nfsprefs.c`), mountlists and commands (`core.c`), exports and server search with libnfs (`exports.c`) |
 | `libnfs/` | libnfs 8.1.0, unmodified (see `libnfs/VENDOR.txt`) |
-| `tools/` | `NFSDismount`, `nfsls`, `NotifyTest`, `pktlog-handler` (packet logger used to study DOS behaviour), `nfsprefs_icon.py` (icon of NFSPrefs) |
+| `tools/` | `NFSDismount`, `nfsls`, `NotifyTest`, `bin2h` (xxd -i for native builds), `pktlog-handler` (packet logger used to study DOS behaviour), `nfsprefs_icon.py` (icon of NFSPrefs) |
 | `test/` | AmigaDOS test scripts and mountlists |
 | `dist/` | release files: Aminet readme, Installer script with icon, `OS3/`, `OS4/` and `MOS/` example mountlists with icons |
 

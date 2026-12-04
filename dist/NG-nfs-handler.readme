@@ -2,7 +2,7 @@ Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
 Uploader:     VagaPPC (Benedetto Lorello)
 Type:         comm/net
-Version:      1.2.1
+Version:      1.2.2
 Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
@@ -58,6 +58,20 @@ Features
     or timezone.library on OS4
   - NFSPrefs: MUI tool to create, mount and unmount volumes, with server
     search, export list, time zone and metadata settings
+
+New in 1.2.2
+  - faster with Amiga metadata: copying many small files to the volume
+    is about three times faster (with CLONE as fast as without
+    metadata). Only .uaem files are written; _UAEFSDB.___ is still read,
+    and written too with the new UAEFSDB=YES option. A .uaem is written
+    only when the Unix mode cannot hold the protection bits, or for a
+    comment or the H/S/P/A bits.
+  - MorphOS: requests "timed out" after a few milliseconds (wrong clock
+    in the handler), with the "server does not answer" requester during
+    copies and lost comments. A dropped connection is now reconnected
+    and the request repeated without errors.
+  - Makefile.amiga to build on the Amiga itself (on OS4 it needs a gcc
+    with clib4 support)
 
 New in 1.2.1
   - network down or server off while mounted: Workbench and the other

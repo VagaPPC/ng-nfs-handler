@@ -1,0 +1,22 @@
+; Misura della velocita' (NG-nfs-handler): elenco di un cassetto pieno e
+; copia di molti file piccoli, dal volume e verso il volume.
+; Prima, sul server:  python3 prepara_bench.py /exp/amigatest
+; Poi qui:            Execute bench.amiga
+; Da fare due volte, con UAEMETA=YES e con UAEMETA=NO (rimontando il
+; volume e rilanciando prepara_bench.py in mezzo), con LOG attivo.
+FailAt 21
+Echo "== elenco di bench/molti (400 voci)"
+Date
+List >NIL: amigatest:bench/molti
+Date
+Echo "== copia DAL volume: bench/albero -> RAM: (200 file)"
+Copy amigatest:bench/albero RAM:benchalbero ALL QUIET
+Date
+Echo "== copia SUL volume senza CLONE: RAM: -> bench/copia1"
+Copy RAM:benchalbero amigatest:bench/copia1 ALL QUIET
+Date
+Echo "== copia SUL volume con CLONE (data, commento, bit): -> bench/copia2"
+Copy RAM:benchalbero amigatest:bench/copia2 ALL CLONE QUIET
+Date
+Delete >NIL: RAM:benchalbero ALL QUIET
+Echo "== fine"

@@ -1,0 +1,241 @@
+# NG-nfs-handler -- compilazione NATIVA sull'Amiga (GNU make)
+#
+#   make -f Makefile.amiga                  piattaforma riconosciuta da uname
+#   make -f Makefile.amiga PLATFORM=os3     AmigaOS 3.x, gcc di bebbo (68k)
+#   make -f Makefile.amiga PLATFORM=os4     AmigaOS 4.1, SDK + clib4
+#   make -f Makefile.amiga PLATFORM=mos     MorphOS, SDK ufficiale
+#   make -f Makefile.amiga clean
+#
+# Risultati in build/<piattaforma>/, come con il Makefile di Linux:
+#   os3  nfs-handler, NFSPrefs (+ .info), nfsls, NFSDismount, NotifyTest,
+#        pktlog-handler
+#   os4  nfs-handler
+#   mos  nfs-handler
+# NFSPrefs, nfsls e gli strumenti sono programmi 68k: girano anche su OS4 e
+# MorphOS, ma si compilano solo con il gcc per 68k (PLATFORM=os3).
+#
+# Serve l'ambiente Unix dei rispettivi SDK (sh, mkdir -p, rm, cp, cat):
+# abc-shell sull'SDK di OS4, la shell dell'SDK di MorphOS, quella di
+# Geek Gadgets/ADE con il gcc di bebbo su OS3.
+#
+# Variabili utili:
+#   CC=...           compilatore (predefinito: gcc)
+#   OS4_SDK=...      cartella dell'SDK di OS4 (predefinita: SDK:)
+#   LIBDIRS="-L..."  OS3: cartelle delle librerie (libamiga, libnix), se gcc
+#                    non le trova da solo
+#   BUILD_NUM=n      numero di build nella versione (predefinito: quello
+#                    di .buildnum se c'e', altrimenti 0)
+#   BUILD_DATE=g.m.a data nella versione (predefinita: comando date)
+#
+# Il pacchetto di distribuzione (make dist) si prepara solo da Linux con il
+# Makefile principale: usa python3, lha e git.
+
+# ------------------------------------------------------------ piattaforma --
+ifndef PLATFORM
+UNAME_S := $(shell uname -s 2>/dev/null)
+UNAME_M := $(shell uname -m 2>/dev/null)
+ifneq ($(findstring MorphOS,$(UNAME_S)),)
+PLATFORM := mos
+else
+ifneq ($(findstring ppc,$(UNAME_M)),)
+PLATFORM := os4
+else
+ifneq ($(findstring 68,$(UNAME_M)),)
+PLATFORM := os3
+endif
+endif
+endif
+endif
+ifndef PLATFORM
+$(error piattaforma non riconosciuta: make -f Makefile.amiga PLATFORM=os3|os4|mos)
+endif
+
+.DEFAULT_GOAL := all
+BUILD    := build/$(PLATFORM)
+CC       ?= gcc
+ifeq ($(origin CC),default)
+CC       := gcc
+endif
+
+ifeq ($(PLATFORM),os3)
+CPUFLAGS    := -m68020
+OPTFLAGS    := -Os $(CPUFLAGS) -noixemul -fomit-frame-pointer
+COMPAT_DIR  := src/net
+COMPAT_SRC  := src/net/amiga_compat.c
+TOOL_CFLAGS := -Os $(CPUFLAGS) -noixemul -Wall -Wextra -fomit-frame-pointer
+TOOL_LDFLAGS := -noixemul $(LIBDIRS)
+HANDLER_CFLAGS := -Os $(CPUFLAGS) -noixemul -Wall -Wextra -Wno-unused-parameter \
+                  -fomit-frame-pointer -fno-toplevel-reorder -fno-reorder-functions \
+                  -fno-builtin -ffreestanding
+HANDLER_LDFLAGS := -noixemul -nostartfiles -nostdlib $(LIBDIRS)
+else
+ifeq ($(PLATFORM),os4)
+OS4_SDK     ?= SDK:
+CPUFLAGS    :=
+OPTFLAGS    := -O2 -mcrt=clib4 -D__USE_INLINE__ -Wno-deprecated-declarations
+COMPAT_DIR  := src/platform/os4
+COMPAT_SRC  :=
+else
+ifeq ($(PLATFORM),mos)
+CPUFLAGS    :=
+OPTFLAGS    := -O2 -noixemul -fno-toplevel-reorder -DUSE_INLINE_STDARG
+COMPAT_DIR  := src/net
+COMPAT_SRC  := src/net/amiga_compat.c
+else
+$(error PLATFORM=$(PLATFORM) sconosciuta: os3, os4 o mos)
+endif
+endif
+endif
+
+# --------------------------------------------------------- numero di build --
+# Sull'Amiga il numero non cresce da solo (lo fa il Makefile di Linux): si
+# usa quello di .buildnum, se c'e', o BUILD_NUM=n sulla riga di comando.
+BUILD_NUM  ?= $(if $(wildcard .buildnum),$(shell cat .buildnum),0)
+BUILD_DATE ?= $(shell date +%d.%m.%Y 2>/dev/null)
+VERDEFS    = -DBUILD_NUM=$(BUILD_NUM) -DBUILD_DATE='"$(BUILD_DATE)"'
+
+# ---------------------------------------------------------------- libnfs --
+LIBNFS_DIRS := lib mount nfs nfs4 portmap nlm nsm rquota
+LIBNFS_SRC  := $(filter-out libnfs/lib/krb5-wrapper.c, \
+               $(foreach d,$(LIBNFS_DIRS),$(wildcard libnfs/$(d)/*.c))) \
+               $(COMPAT_SRC)
+LIBNFS_OBJ  := $(patsubst %.c,$(BUILD)/obj/%.o,$(LIBNFS_SRC))
+LIBNFS_INC  := -I$(COMPAT_DIR) -Ilibnfs/include -Ilibnfs/include/nfsc \
+               $(foreach d,mount nfs nfs4 portmap nlm nsm rquota,-Ilibnfs/$(d))
+LIBNFS_CFLAGS := $(OPTFLAGS) -DAROS -DHAVE_CONFIG_H $(LIBNFS_INC) \
+                 -include $(COMPAT_DIR)/config.h
+
+$(BUILD)/obj/%.o: %.c $(COMPAT_DIR)/aros_compat.h $(COMPAT_DIR)/config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) -c $< -o $@
+
+$(BUILD)/libnfs.a: $(LIBNFS_OBJ)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+# ar dello stesso compilatore
+AR := $(patsubst %gcc,%ar,$(CC))
+
+# ------------------------------------------------------------- nfs-handler --
+PLAT_DIR    := src/platform/$(PLATFORM)
+PLAT_INC    := -Isrc/platform -Isrc/libc
+CORE_OBJ    := $(BUILD)/obj/src/dos/nfs-handler.o $(BUILD)/obj/src/dos/tz.o \
+               $(BUILD)/obj/src/dos/uaem.o
+ifeq ($(PLATFORM),os3)
+# start.o DEVE essere il primo oggetto: e' il punto d'ingresso
+HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/start.o $(CORE_OBJ) \
+               $(BUILD)/obj/$(PLAT_DIR)/plat_os3.o
+else
+# plat_<os>.o per primo: contiene l'ingresso (_start / __start)
+HANDLER_OBJ := $(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o $(CORE_OBJ)
+endif
+HANDLER_DEPS := $(COMPAT_DIR)/aros_compat.h $(COMPAT_DIR)/config.h src/libc/minilibc.h \
+                src/platform/platform.h
+
+$(BUILD)/obj/$(PLAT_DIR)/start.o: $(PLAT_DIR)/start.s
+	@mkdir -p $(dir $@)
+	$(CC) $(CPUFLAGS) -c $< -o $@
+
+$(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/tz.h src/dos/uaem.h $(HANDLER_DEPS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) $(VERDEFS) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
+
+$(BUILD)/obj/src/dos/tz.o: src/dos/tz.c src/dos/tz.h
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) -Wall -Wextra -c $< -o $@
+
+$(BUILD)/obj/src/dos/uaem.o: src/dos/uaem.c src/dos/uaem.h
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) -Wall -Wextra -c $< -o $@
+
+$(BUILD)/obj/$(PLAT_DIR)/plat_$(PLATFORM).o: $(PLAT_DIR)/plat_$(PLATFORM).c $(HANDLER_DEPS) \
+                                            src/platform/os3/plat_os3.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
+
+# minilibc: niente builtin/trasformazioni in memset/memcpy (ricorsione!)
+$(BUILD)/obj/src/libc/minilibc.o: src/libc/minilibc.c src/libc/minilibc.h
+	@mkdir -p $(dir $@)
+	$(CC) -Os $(CPUFLAGS) -noixemul -fomit-frame-pointer -ffreestanding -fno-builtin \
+	      -fno-tree-loop-distribute-patterns -Isrc/libc -Wall -c $< -o $@
+
+handler: $(BUILD)/nfs-handler
+
+ifeq ($(PLATFORM),os4)
+$(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/libnfs.a
+	$(CC) -mcrt=clib4 -nostartfiles -o $@ \
+	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(OS4_SDK)clib4/lib/crtend.o
+endif
+ifeq ($(PLATFORM),mos)
+$(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/libnfs.a
+	$(CC) -noixemul -nostartfiles -nostdlib -o $@ \
+	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(BUILD)/obj/src/libc/minilibc.o -labox -lgcc
+endif
+ifeq ($(PLATFORM),os3)
+# (minilibc.o anche dopo libnfs.a: risolve i simboli richiesti dalla libreria)
+$(BUILD)/nfs-handler: $(HANDLER_OBJ) $(BUILD)/obj/src/libc/minilibc.o $(BUILD)/libnfs.a
+	$(CC) $(CPUFLAGS) -noixemul -nostartfiles -nostdlib -o $@ \
+	      $(HANDLER_OBJ) $(BUILD)/libnfs.a $(BUILD)/obj/src/libc/minilibc.o -lgcc
+endif
+
+# ------------------------------------------------- programmi 68k (solo os3) --
+ifeq ($(PLATFORM),os3)
+all: handler nfsprefs nfsls nfsdismount notifytest pktlog
+
+nfsprefs: $(BUILD)/NFSPrefs $(BUILD)/NFSPrefs.info
+nfsls: $(BUILD)/nfsls
+nfsdismount: $(BUILD)/NFSDismount
+notifytest: $(BUILD)/NotifyTest
+pktlog: $(BUILD)/pktlog-handler
+
+$(BUILD):
+	mkdir -p $@
+
+$(BUILD)/NFSPrefs.info: src/prefs/NFSPrefs.info | $(BUILD)
+	cp $< $@
+
+# icona predefinita delle mountlist dentro NFSPrefs: bin2h al posto di xxd
+$(BUILD)/bin2h: tools/bin2h/bin2h.c | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) $(TOOL_LDFLAGS) -o $@ $<
+
+$(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info $(BUILD)/bin2h
+	@mkdir -p $(dir $@)
+	$(BUILD)/bin2h src/prefs/mountlist.info mountlist_info > $@
+
+PREFS_SRCS := src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
+              src/prefs/mui_stubs.c src/dos/tz.c src/dos/tz.h
+
+$(BUILD)/NFSPrefs: $(PREFS_SRCS) $(BUILD)/obj/mountlist_icon.h \
+                   $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) -I$(BUILD)/obj -Isrc/dos \
+	      -DBUILD_NUM=$(BUILD_NUM_PREFS) -DBUILD_DATE='"$(BUILD_DATE)"' \
+	      $(TOOL_LDFLAGS) -s -o $@ \
+	      src/prefs/nfsprefs.c src/prefs/core.c src/prefs/mui_stubs.c src/dos/tz.c \
+	      $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a
+
+$(BUILD)/nfsls: tools/nfsls/nfsls.c $(BUILD)/libnfs.a | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) $(LIBNFS_INC) -DAROS -DHAVE_CONFIG_H \
+	      -DBUILD_NUM=$(BUILD_NUM_NFSLS) -DBUILD_DATE='"$(BUILD_DATE)"' \
+	      $(TOOL_LDFLAGS) -o $@ $< $(BUILD)/libnfs.a
+
+$(BUILD)/NFSDismount: tools/nfsdismount/nfsdismount.c | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) $(TOOL_LDFLAGS) -o $@ $<
+
+$(BUILD)/NotifyTest: tools/notifytest/notifytest.c | $(BUILD)
+	$(CC) $(TOOL_CFLAGS) $(TOOL_LDFLAGS) -s -o $@ $<
+
+# start.s DEVE essere il primo oggetto: e' il punto d'ingresso
+PKTLOG_SRC := tools/pktlog-handler/start.s tools/pktlog-handler/pktlog-handler.c
+$(BUILD)/pktlog-handler: $(PKTLOG_SRC) | $(BUILD)
+	$(CC) $(HANDLER_CFLAGS) $(HANDLER_LDFLAGS) -o $@ $(PKTLOG_SRC) -lgcc
+else
+all: handler
+endif
+
+BUILD_NUM_PREFS ?= $(if $(wildcard .buildnum-nfsprefs),$(shell cat .buildnum-nfsprefs),0)
+BUILD_NUM_NFSLS ?= $(if $(wildcard .buildnum-nfsls),$(shell cat .buildnum-nfsls),0)
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all handler nfsprefs nfsls nfsdismount notifytest pktlog clean
