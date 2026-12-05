@@ -256,6 +256,8 @@ static void parse_startup(char *s, Config *c)
         else if (ieq(k, "LOG"))        scopy(c->log, v, sizeof(c->log));
         else if (ieq(k, "TZ"))         scopy(c->tz, v, sizeof(c->tz));
         else if (ieq(k, "UAEMETA"))    c->nometa = ieq(v, "NO") || ieq(v, "OFF");
+        else if (ieq(k, "UAEFSDB"))    c->fsdb = ieq(v, "YES") || ieq(v, "ON");
+        else if (ieq(k, "HARD"))       c->hard = ieq(v, "YES") || ieq(v, "ON");
         else if (ieq(k, "SYNC")    && (x = pick(v, sync_lab)) > 0)    c->sync = x;
         else if (ieq(k, "CASE")    && (x = pick(v, case_lab)) > 0)    c->case_ = x;
         else if (ieq(k, "CHARSET") && (x = pick(v, charset_lab)) > 0) c->charset = x;
@@ -337,6 +339,8 @@ static void make_startup(const Config *c, char *d, size_t n)
     if (c->charset) add_opt(d, n, "CHARSET", charset_lab[c->charset]);
     add_opt(d, n, "TZ", c->tz);
     if (c->nometa)  add_opt(d, n, "UAEMETA", "NO");
+    if (c->fsdb)    add_opt(d, n, "UAEFSDB", "YES");
+    if (c->hard)    add_opt(d, n, "HARD", "YES");
     add_opt(d, n, "LOG", c->log);
     if (c->ro) { if (d[0]) cat(d, n, " "); cat(d, n, "READONLY"); }
     if (c->extra[0]) { if (d[0]) cat(d, n, " "); cat(d, n, c->extra); }

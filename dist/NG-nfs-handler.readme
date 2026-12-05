@@ -2,7 +2,7 @@ Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
 Uploader:     VagaPPC (Benedetto Lorello)
 Type:         comm/net
-Version:      1.2.2
+Version:      1.2.3
 Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
@@ -58,6 +58,17 @@ Features
     or timezone.library on OS4
   - NFSPrefs: MUI tool to create, mount and unmount volumes, with server
     search, export list, time zone and metadata settings
+
+New in 1.2.3
+  - Rename that only changes upper/lower case (FCase.TXT -> fcase.txt)
+    failed with "object already exists" on servers that ignore case
+    (macOS APFS/HFS+, NTFS)
+  - HARD=YES really waits again: a copy survives the network going away
+    and coming back (in 1.2.2 it failed after about 20 seconds)
+  - fixed a crash that could happen when the connection dropped while
+    a file was being closed
+  - NFSPrefs 0.4: switches for the UAEFSDB and HARD options
+  Thanks to kaffeine1 for finding and fixing these on AROS.
 
 New in 1.2.2
   - faster with Amiga metadata: copying many small files to the volume

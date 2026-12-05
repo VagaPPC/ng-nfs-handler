@@ -71,7 +71,7 @@
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
 static const char verstag[] __attribute__((used)) =
-    "$VER: NFSPrefs 0.3 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
+    "$VER: NFSPrefs 0.4 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
 
 extern struct ExecBase *SysBase;
 
@@ -87,7 +87,7 @@ static Object *pop_export, *exp_list, *pop_server, *srv_list, *srv_lv;
 enum { N_UID, N_GID, N_TIMEOUT, N_RSIZE, N_WSIZE, N_PAR, N_NOTIFY, N_UMASK,
        N_STACK, N_PRI, N_MAX };
 static Object *s_num[N_MAX], *s_log, *s_extra, *cy_sync, *cy_case, *cy_charset;
-static Object *cy_tz, *s_tz, *c_meta;
+static Object *cy_tz, *s_tz, *c_meta, *c_fsdb, *c_hard;
 
 enum { ID_LIST = 1, ID_NEW, ID_MOUNT, ID_UNMOUNT, ID_DELETE, ID_SAVE, ID_TZCY, ID_TZSTR };
 
@@ -213,6 +213,9 @@ static void form_load(const char *dev, const Config *c, BOOL boot)
     sset(s_tz, c->tz);
     nnset(cy_tz, MUIA_Cycle_Active, tz_index(c->tz));
     set(c_meta, MUIA_Selected, !c->nometa);
+    set(c_fsdb, MUIA_Selected, c->fsdb);
+    set(c_fsdb, MUIA_Disabled, c->nometa);
+    set(c_hard, MUIA_Selected, c->hard);
     set_buttons();
 }
 
@@ -247,6 +250,8 @@ static void form_read(char *dev, BOOL *boot, Config *c)
     v = 0; get(cy_case, MUIA_Cycle_Active, &v); c->case_ = v;
     v = 0; get(cy_charset, MUIA_Cycle_Active, &v); c->charset = v;
     v = 1; get(c_meta, MUIA_Selected, &v); c->nometa = v == 0;
+    v = 0; get(c_fsdb, MUIA_Selected, &v); c->fsdb = v != 0;
+    v = 0; get(c_hard, MUIA_Selected, &v); c->hard = v != 0;
 }
 
 /* time zone menu: a zone writes its POSIX string, System empties the
@@ -599,6 +604,8 @@ static Object *build_app(void)
     c_ro = KeyCheckMark(FALSE, 'r');
     c_boot = KeyCheckMark(FALSE, 'b');
     c_meta = KeyCheckMark(TRUE, 'm');
+    c_fsdb = KeyCheckMark(FALSE, 'f');
+    c_hard = KeyCheckMark(FALSE, 'h');
     dlog("build: buttons");
     b_new = mkbutton("_New");
     b_mount = mkbutton("_Mount");
@@ -685,7 +692,11 @@ static Object *build_app(void)
             Child, KeyLabel1("Amiga metadata", 'm'),
             Child, HGroup, Child, c_meta, Child, HSpace(0), End,
             Child, Label2(nlab[N_UMASK]),   Child, s_num[N_UMASK],
+            Child, KeyLabel1("Also _UAEFSDB.___", 'f'),
+            Child, HGroup, Child, c_fsdb, Child, HSpace(0), End,
             Child, HSpace(0),               Child, HSpace(0),
+            Child, KeyLabel1("Hard mount", 'h'),
+            Child, HGroup, Child, c_hard, Child, HSpace(0), End,
             End,
         Child, HGroup,
             Child, Label2("Time zone"), Child, cy_tz, Child, s_tz,
@@ -753,7 +764,14 @@ static Object *build_app(void)
     DoMethod(s_tz, MUIM_Notify, MUIA_String_Acknowledge, MUIV_EveryTime,
              app, 2, MUIM_Application_ReturnID, ID_TZSTR);
     set(c_meta, MUIA_ShortHelp, (IPTR)"Keep protection bits, comments and dates\n"
-        "in .uaem and _UAEFSDB.___ files, like the Amiga emulators");
+        "in .uaem files, like the Amiga emulators");
+    set(c_fsdb, MUIA_ShortHelp, (IPTR)"Also write _UAEFSDB.___ files (old E-UAE format).\n"
+        "They are always read; off is faster");
+    set(c_hard, MUIA_ShortHelp, (IPTR)"HARD=YES: when the server does not answer,\n"
+        "wait without limit instead of failing after TIMEOUT");
+    /* _UAEFSDB.___ only makes sense with the metadata on */
+    DoMethod(c_meta, MUIM_Notify, MUIA_Selected, MUIV_EveryTime,
+             c_fsdb, 3, MUIM_Set, MUIA_Disabled, MUIV_NotTriggerValue);
     set(s_tz, MUIA_ShortHelp, (IPTR)"POSIX TZ string; empty = time zone of the system");
     /* double click in the export list = choose */
     DoMethod(exp_lv, MUIM_Notify, MUIA_Listview_DoubleClick, TRUE,

@@ -1,0 +1,13 @@
+; Prova 1.2.3: HARD=YES. Il volume va montato con HARD=YES.
+; Prima, sul server:  python3 prepara_123.py /exp/amigatest
+; Poi qui:            Execute hard.amiga
+;   mentre copia, stacca il cavo di rete (o ferma il Wi-Fi) per 40
+;   secondi, poi riattaccalo: la copia deve riprendere e finire da sola.
+; Infine, sul server: python3 prepara_123.py /exp/amigatest check
+FailAt 21
+Echo "== copia di 64 MB sul volume: stacca la rete adesso"
+Date
+Copy amigatest:hard/grande amigatest:hard/copia
+Echo "== codice di ritorno della Copy (deve essere 0): $RC"
+Date
+Echo "== fine"
