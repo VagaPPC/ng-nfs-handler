@@ -152,6 +152,7 @@ struct Req {
     char             *src;          /* RENAME: sorgente reale */
     char             *dst;          /* RENAME: destinazione (percorso DOS risolto) */
     char             *dstname;      /* RENAME: nome richiesto (ultimo componente) */
+    uint64_t          src_ino, src_dev; /* RENAME: oggetto della sorgente */
     LONG              ival;         /* argomento intero (protezione, contatori) */
     int64_t           size64;       /* SET_FILE_SIZE: nuova dimensione */
 #ifdef __MORPHOS__
@@ -599,6 +600,25 @@ static char *parent_path(const char *path)
 /* ------------------------------------------------------------------------ */
 /* Lock e file                                                              */
 /* ------------------------------------------------------------------------ */
+
+/* Stesso oggetto con due nomi che differiscono solo per maiuscole e
+ * minuscole. Su un server che non le distingue (APFS e HFS+ di macOS, NTFS)
+ * la stat esatta riesce con il nome scritto da chi chiama, che resta nel
+ * percorso al posto di quello reale: due percorsi diversi possono essere lo
+ * stesso file. Conta solo se e' lo stesso inode: su un server che le
+ * distingue "a" e "A" possono essere due file. */
+static BOOL same_obj_ci(const char *a, const struct nfs_stat_64 *sa,
+                        const char *b, const struct nfs_stat_64 *sb)
+{
+    if (sa->nfs_ino != sb->nfs_ino || sa->nfs_dev != sb->nfs_dev) return FALSE;
+    for (; *a && *b; a++, b++) {
+        int ca = (unsigned char)*a, cb = (unsigned char)*b;
+        if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+        if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+        if (ca != cb) return FALSE;
+    }
+    return *a == *b;
+}
 
 static struct NLock *new_lock(char *path, const struct nfs_stat_64 *st, LONG access,
                               struct DosPacket *pkt)
@@ -3367,7 +3387,14 @@ static void cb_rename_dst(int err, struct nfs_context *n, void *data, void *priv
         /* la destinazione esiste: ammesso solo se e' lo stesso oggetto
          * (cambio di maiuscole/minuscole): nuovo nome nella stessa dir */
         char *par;
-        if (strcmp(r->path, r->src)) { end_req(r, DOSFALSE, ERROR_OBJECT_EXISTS); return; }
+        struct nfs_stat_64 sst;
+        sst.nfs_ino = r->src_ino;
+        sst.nfs_dev = r->src_dev;
+        if (strcmp(r->path, r->src) &&
+            !same_obj_ci(r->path, (const struct nfs_stat_64 *)data, r->src, &sst)) {
+            end_req(r, DOSFALSE, ERROR_OBJECT_EXISTS);
+            return;
+        }
         par = parent_path(r->src);
         dst = par ? join_path(par, r->dstname) : NULL;
         free(par);
@@ -3390,6 +3417,8 @@ static void cb_rename_src(int err, struct nfs_context *n, void *data, void *priv
     (void)n; (void)data;
     if (err) { end_req(r, DOSFALSE, map_err(err)); return; }
     if (!strcmp(r->path, "/")) { end_req(r, DOSFALSE, ERROR_OBJECT_WRONG_TYPE); return; }
+    r->src_ino = ((const struct nfs_stat_64 *)data)->nfs_ino;
+    r->src_dev = ((const struct nfs_stat_64 *)data)->nfs_dev;
     r->src  = r->path;                  /* sorgente reale */
     r->path = r->dst;                   /* ora si risolve la destinazione */
     r->dst  = NULL;
@@ -3776,7 +3805,8 @@ static void dispatch(struct DosPacket *pkt)
     case ACTION_SAME_LOCK: {
         struct NLock *a = LOCK(pkt->dp_Arg1), *b = LOCK(pkt->dp_Arg2);
         const char *pa = a ? a->path : "/", *pb = b ? b->path : "/";
-        reply(pkt, strcmp(pa, pb) ? DOSFALSE : DOSTRUE, 0);
+        BOOL same = !strcmp(pa, pb) || (a && b && same_obj_ci(pa, &a->st, pb, &b->st));
+        reply(pkt, same ? DOSTRUE : DOSFALSE, 0);
         return;
     }
 
