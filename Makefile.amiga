@@ -203,7 +203,7 @@ $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info $(BUILD)/bin2h
 	$(BUILD)/bin2h src/prefs/mountlist.info mountlist_info > $@
 
 PREFS_SRCS := src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
-              src/prefs/mui_stubs.c src/dos/tz.c src/dos/tz.h
+              src/prefs/about_art.h src/prefs/mui_stubs.c src/dos/tz.c src/dos/tz.h
 
 $(BUILD)/NFSPrefs: $(PREFS_SRCS) $(BUILD)/obj/mountlist_icon.h \
                    $(BUILD)/obj/src/prefs/exports.o $(BUILD)/libnfs.a | $(BUILD)

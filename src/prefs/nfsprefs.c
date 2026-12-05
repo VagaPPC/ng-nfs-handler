@@ -38,6 +38,8 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
+#include <libraries/gadtools.h>
+#include <graphics/view.h>
 /* MUI_NewObject() and MUI_MakeObject() as real functions (mui_stubs.c):
  * the inline macros cannot be nested inside the Object ... End macros */
 #define NO_INLINE_VARARGS
@@ -53,6 +55,7 @@
 
 #include "core.h"
 #include "exports.h"
+#include "about_art.h"
 
 #ifndef IPTR
 #define IPTR ULONG
@@ -71,7 +74,7 @@
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
 static const char verstag[] __attribute__((used)) =
-    "$VER: NFSPrefs 0.4 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
+    "$VER: NFSPrefs 0.5 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
 
 extern struct ExecBase *SysBase;
 
@@ -89,7 +92,8 @@ enum { N_UID, N_GID, N_TIMEOUT, N_RSIZE, N_WSIZE, N_PAR, N_NOTIFY, N_UMASK,
 static Object *s_num[N_MAX], *s_log, *s_extra, *cy_sync, *cy_case, *cy_charset;
 static Object *cy_tz, *s_tz, *c_meta, *c_fsdb, *c_hard;
 
-enum { ID_LIST = 1, ID_NEW, ID_MOUNT, ID_UNMOUNT, ID_DELETE, ID_SAVE, ID_TZCY, ID_TZSTR };
+enum { ID_LIST = 1, ID_NEW, ID_MOUNT, ID_UNMOUNT, ID_DELETE, ID_SAVE, ID_TZCY, ID_TZSTR,
+       ID_ABOUT, ID_ABOUT_MUI, ID_MUI_SETTINGS, ID_ABOUT_CLOSE, ID_THANKS, ID_THANKS_CLOSE };
 
 static int sel = -1;               /* selected entry, -1 = new */
 
@@ -562,6 +566,169 @@ static Object *label(const char *text, int key)
 
 static int step = 5;
 
+/* ---------------------------------------------------------- about -- */
+
+/* Project and Settings menus, the usual ones of a MUI program */
+static struct NewMenu menu_nm[] = {
+    { NM_TITLE, (STRPTR)"Project",      NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"About...",     (STRPTR)"?", 0, 0, (APTR)ID_ABOUT },
+    { NM_ITEM,  (STRPTR)"About MUI...", NULL, 0, 0, (APTR)ID_ABOUT_MUI },
+    { NM_ITEM,  NM_BARLABEL,            NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Quit",         (STRPTR)"Q", 0, 0,
+                (APTR)MUIV_Application_ReturnID_Quit },
+    { NM_TITLE, (STRPTR)"Settings",     NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"MUI...",       NULL, 0, 0, (APTR)ID_MUI_SETTINGS },
+    { NM_END,   NULL,                   NULL, 0, 0, NULL }
+};
+
+static Object *w_about, *w_thanks;
+
+static const struct { const char *nick, *why; } thanks[4] = {
+    { "kaffeine",  "for taking care of the AROS side and for the\n"
+                   "indispensable bug fixes" },
+    { "SkIzZoLfs", "testing and support, friendship and the\n"
+                   "encouragement not to give up" },
+    { "AlfredOne", "testing and invaluable suggestions" },
+    { "aCube",     "for the tireless passion for Amiga" },
+};
+
+/* depth of the screen of the main window (0 = unknown) */
+static int screen_depth(void)
+{
+    struct Screen *scr = NULL;
+    struct DrawInfo *dri;
+    int d = 0;
+    get(win, MUIA_Window_Screen, &scr);
+    if (scr && (dri = GetScreenDrawInfo(scr))) {
+        d = dri->dri_Depth;
+        FreeScreenDrawInfo(scr, dri);
+    }
+    return d;
+}
+
+static Object *ctext(const char *s)
+{
+    return TextObject, MUIA_Text_PreParse, (IPTR)"\33c",
+                       MUIA_Text_Contents, (IPTR)s, End;
+}
+
+/* an image of the program, centered; MUI (Bodychunk, already in MUI 3.8)
+ * maps its colours to the pens of the screen */
+static Object *picture(const UBYTE *body, const ULONG *cols, LONG w, LONG h,
+                       LONG depth, LONG comp, LONG mask, LONG transp)
+{
+    Object *o = BodychunkObject,
+        MUIA_FixWidth, w,
+        MUIA_FixHeight, h,
+        MUIA_Bitmap_Width, w,
+        MUIA_Bitmap_Height, h,
+        MUIA_Bodychunk_Depth, depth,
+        MUIA_Bodychunk_Body, (IPTR)body,
+        MUIA_Bodychunk_Compression, comp,
+        MUIA_Bodychunk_Masking, mask,
+        MUIA_Bitmap_SourceColors, (IPTR)cols,
+        transp >= 0 ? MUIA_Bitmap_Transparent : TAG_IGNORE, transp,
+        MUIA_Bitmap_UseFriend, TRUE,
+        MUIA_Bitmap_Precision, PRECISION_IMAGE,
+        End;
+    if (!o) return NULL;
+    return HGroup, Child, HSpace(0), Child, o, Child, HSpace(0), End;
+}
+
+static Object *ok_row(Object **b)
+{
+    *b = mkbutton("_OK");
+    return HGroup, Child, HSpace(0), Child, *b, Child, HSpace(0), End;
+}
+
+static void close_window(Object **w)
+{
+    if (!*w) return;
+    set(*w, MUIA_Window_Open, FALSE);
+    DoMethod(app, OM_REMMEMBER, (IPTR)*w);
+    MUI_DisposeObject(*w);
+    *w = NULL;
+}
+
+static void open_window(Object *w, ULONG close_id, Object *ok)
+{
+    DoMethod(app, OM_ADDMEMBER, (IPTR)w);
+    DoMethod(w, MUIM_Notify, MUIA_Window_CloseRequest, TRUE,
+             app, 2, MUIM_Application_ReturnID, close_id);
+    if (ok) DoMethod(ok, MUIM_Notify, MUIA_Pressed, FALSE,
+                     app, 2, MUIM_Application_ReturnID, close_id);
+    set(w, MUIA_Window_Open, TRUE);
+}
+
+static void do_about(void)
+{
+    static char ver[80];
+    Object *logo = NULL, *ok, *bt;
+    if (w_about) { DoMethod(w_about, MUIM_Window_ToFront); return; }
+    /* the logo has 256 colours: on a screen with fewer it is unreadable */
+    if (screen_depth() >= 8)
+        logo = picture(logo_body, logo_colors, LOGO_W, LOGO_H, LOGO_DEPTH,
+                       LOGO_COMPRESSION, LOGO_MASKING, -1);
+    scopy(ver, verstag + 6, sizeof(ver));          /* without "$VER: " */
+    bt = mkbutton("Special _Boing Thanks");
+    w_about = WindowObject,
+        MUIA_Window_Title, (IPTR)"About NFSPrefs",
+        MUIA_Window_RefWindow, (IPTR)win,
+        MUIA_Window_LeftEdge, MUIV_Window_LeftEdge_Centered,
+        MUIA_Window_TopEdge, MUIV_Window_TopEdge_Centered,
+        WindowContents, VGroup,
+            logo ? Child : TAG_IGNORE, (IPTR)logo,
+            Child, ctext("\33bNFSPrefs"),
+            Child, ctext(ver),
+            Child, ctext("volumes of NG-nfs-handler"),
+            Child, ctext("by \33bVagaPPC\33n (Benedetto Lorello)"),
+            Child, ctext("GNU Lesser General Public License 2.1"),
+            Child, ctext("Mail: vagappc@yahoo.it"),
+            Child, ctext("Ko-fi: https://ko-fi.com/vagappc"),
+            Child, HGroup, Child, HSpace(0), Child, bt, Child, HSpace(0), End,
+            Child, ok_row(&ok),
+            End,
+        End;
+    if (!w_about) return;
+    DoMethod(bt, MUIM_Notify, MUIA_Pressed, FALSE,
+             app, 2, MUIM_Application_ReturnID, ID_THANKS);
+    open_window(w_about, ID_ABOUT_CLOSE, ok);
+}
+
+static void do_thanks(void)
+{
+    static char nick[4][32];
+    Object *t[8], *list, *ok;
+    unsigned i;
+    if (w_thanks) { DoMethod(w_thanks, MUIM_Window_ToFront); return; }
+    /* a group cannot be empty in MUI 3.8: the four rows go in at once */
+    for (i = 0; i < 4; i++) {
+        snprintf(nick[i], sizeof(nick[i]), "\33b%s", thanks[i].nick);
+        t[2 * i]     = TextObject, MUIA_Text_Contents, (IPTR)nick[i], End;
+        t[2 * i + 1] = TextObject, MUIA_Text_Contents, (IPTR)thanks[i].why, End;
+    }
+    list = ColGroup(2), MUIA_Group_VertSpacing, 6,
+        Child, t[0], Child, t[1], Child, t[2], Child, t[3],
+        Child, t[4], Child, t[5], Child, t[6], Child, t[7],
+        End;
+    if (!list) return;
+    w_thanks = WindowObject,
+        MUIA_Window_Title, (IPTR)"Special Boing Thanks",
+        MUIA_Window_RefWindow, (IPTR)(w_about ? w_about : win),
+        MUIA_Window_LeftEdge, MUIV_Window_LeftEdge_Centered,
+        MUIA_Window_TopEdge, MUIV_Window_TopEdge_Centered,
+        WindowContents, VGroup,
+            Child, picture(ball_body, ball_colors, BALL_W, BALL_H, BALL_DEPTH,
+                           0, 2, 0),
+            Child, ctext("\33bSpecial Boing Thanks"),
+            Child, list,
+            Child, ok_row(&ok),
+            End,
+        End;
+    if (!w_thanks) return;
+    open_window(w_thanks, ID_THANKS_CLOSE, ok);
+}
+
 static Object *build_app(void)
 {
     static const char *pages[] = { "Volume", "Advanced", NULL };
@@ -743,6 +910,7 @@ static Object *build_app(void)
         MUIA_Application_Author, (IPTR)"VagaPPC (Benedetto Lorello)",
         MUIA_Application_Description, (IPTR)"NG-nfs-handler volumes",
         MUIA_Application_Base, (IPTR)"NFSPREFS",
+        MUIA_Application_Menustrip, (IPTR)MUI_MakeObject(MUIO_MenustripNM, (IPTR)menu_nm, 0),
         SubWindow, win,
         End;
     dlog("build: done, app %lx", (long)app);
@@ -797,6 +965,12 @@ static void main_loop(void)
         case ID_SAVE:    do_save(); break;
         case ID_TZCY:    do_tz_cycle(); break;
         case ID_TZSTR:   do_tz_string(); break;
+        case ID_ABOUT:   do_about(); break;
+        case ID_THANKS:  do_thanks(); break;
+        case ID_ABOUT_CLOSE:  close_window(&w_about); break;
+        case ID_THANKS_CLOSE: close_window(&w_thanks); break;
+        case ID_ABOUT_MUI:    DoMethod(app, MUIM_Application_AboutMUI, (IPTR)win); break;
+        case ID_MUI_SETTINGS: DoMethod(app, MUIM_Application_OpenConfigWindow, 0); break;
         }
         if (sigs) {
             sigs = Wait(sigs | SIGBREAKF_CTRL_C);

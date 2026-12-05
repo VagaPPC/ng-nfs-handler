@@ -134,6 +134,9 @@ press New for a new volume.
   Unmount   runs NFSDismount (AmigaOS 4.1: C:Dismount)
   Delete    deletes the mountlist and its icon
 
+The Project menu has About (version, author, license, and the Special
+Boing Thanks), About MUI and Quit; Settings/MUI opens the MUI settings.
+
 The options are always written in the Startup string, never as tooltypes.
 "NFSPrefs DEBUG <file>" from the Shell writes a diagnostic log.
 

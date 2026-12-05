@@ -220,7 +220,7 @@ $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
 
 # elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
 PREFS_SRCS := src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
-              src/prefs/exports.c src/prefs/mui_stubs.c src/prefs/mountlist.info \
+              src/prefs/exports.c src/prefs/about_art.h src/prefs/mui_stubs.c src/prefs/mountlist.info \
               src/dos/tz.c src/dos/tz.h
 .buildnum-nfsprefs: $(PREFS_SRCS)
 	$(call BUILDNUM_INC,NFSPrefs)
