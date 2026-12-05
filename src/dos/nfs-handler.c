@@ -153,6 +153,7 @@ struct Req {
     char             *dst;          /* RENAME: destinazione (percorso DOS risolto) */
     char             *dstname;      /* RENAME: nome richiesto (ultimo componente) */
     uint64_t          src_ino, src_dev; /* RENAME: oggetto della sorgente */
+    BOOL              noreplay;     /* da non rifare (END: file gia' liberato) */
     LONG              ival;         /* argomento intero (protezione, contatori) */
     int64_t           size64;       /* SET_FILE_SIZE: nuova dimensione */
 #ifdef __MORPHOS__
@@ -290,6 +291,12 @@ static BOOL   err_timeout;          /* ultimo map_err: richiesta scaduta */
 static BOOL   drop_reset;           /* connessione caduta: reset nel loop */
 static BOOL   exiting;              /* uscita: niente piu' richieste rifatte */
 static ULONG  replays;              /* richieste rifatte senza un successo */
+/* HARD=YES: mount fallito, le richieste restano in attesa e il mount si
+ * ritenta dopo HARD_RETRY_TICKS battiti (non a ogni giro del loop) */
+static BOOL   hard_wait;
+static ULONG  hard_tick;
+#define HARD_RETRY_TICKS 2
+#define HARD_WAITING() (hard_wait && ticks - hard_tick < HARD_RETRY_TICKS)
 static ULONG  root_t0, sv_t0;       /* partenza degli aggiornamenti in sottofondo */
 #define MAX_REPLAYS 16
 
@@ -2161,11 +2168,19 @@ static void end_req(struct Req *r, LONG res1, LONG res2)
 {
     BOOL requeue = FALSE;
     /* rete giu' (map_err): richiesta scaduta o connessione caduta */
-    if (res2 == ERROR_NO_DISK && (mstate == MS_READY || nfs_destroying) && !opt_hard) {
-        if (real_timeout(r->t_start)) {
+    if (res2 == ERROR_NO_DISK && (mstate == MS_READY || nfs_destroying)) {
+        if (opt_hard) {
+            /* HARD=YES: libnfs ritenta, ma su Amiga non sa riconnettersi
+             * (dup2 non esiste) e la richiesta fallisce con la connessione:
+             * si rifa' dopo il rimount, senza limite */
+            if (r->pkt && !exiting && !r->noreplay) {
+                requeue = TRUE;
+                if (!nfs_destroying) drop_reset = TRUE;
+            }
+        } else if (real_timeout(r->t_start)) {
             set_net_down("richiesta scaduta");
             res2 = NET_DOWN_ERR;
-        } else if (r->pkt && !exiting && replays < MAX_REPLAYS) {
+        } else if (r->pkt && !exiting && !r->noreplay && replays < MAX_REPLAYS) {
             /* connessione caduta: si rifa' dopo il rimount */
             replays++;
             requeue = TRUE;
@@ -3260,6 +3275,7 @@ static void cb_end(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Req *r = priv;
     (void)n; (void)data;
+    r->noreplay = TRUE;                 /* il file si libera qui sotto */
     if (err) plog("!! close/commit %s: %s", r->file->path, mini_errstr(-err));
     if (r->file->modified) notify_touch(r->file->path);
     if (!err && opt_meta && r->file->modified && !r->file->created) {
@@ -3560,6 +3576,17 @@ static LONG fail_pending(LONG err)
     return n;
 }
 
+/* HARD=YES: mount non riuscito, le richieste in attesa non falliscono, il
+ * mount si ritenta fra HARD_RETRY_TICKS battiti. TRUE se e' cosi'. */
+static BOOL hard_keep(void)
+{
+    if (!opt_hard || exiting || IsListEmpty(&pending)) return FALSE;
+    if (!hard_wait) plog("   HARD=YES: richieste in attesa, nuovo mount fra qualche secondo");
+    hard_wait = TRUE;
+    hard_tick = ticks;
+    return TRUE;
+}
+
 static void cb_mount(int err, struct nfs_context *n, void *data, void *priv)
 {
     struct Node *nd;
@@ -3569,6 +3596,7 @@ static void cb_mount(int err, struct nfs_context *n, void *data, void *priv)
              data ? (char *)data : "?");
         mstate = MS_IDLE;
         nfs_reset = TRUE;           /* contesto da ricreare al prossimo tentativo */
+        if (hard_keep()) return;
         fail_pending(ERROR_NO_DISK);
         if (net_down) probe_failed();
         return;
@@ -3604,7 +3632,7 @@ static BOOL need_mount(struct DosPacket *pkt)
     if (mstate == MS_READY) return TRUE;
 
     AddTail(&pending, &pkt->dp_Link->mn_Node);
-    if (mstate != MS_MOUNTING) start_mount();
+    if (mstate != MS_MOUNTING && !HARD_WAITING()) start_mount();
     return FALSE;
 }
 
@@ -3639,9 +3667,11 @@ static void start_mount(void)
          * il prossimo mount riparte da zero */
         destroy_nfs_keep();
         nfs = NULL;
+        if (hard_keep()) return;
         fail_pending(ERROR_NO_DISK);
         return;
     }
+    hard_wait = FALSE;
     mstate = MS_MOUNTING;
     mount_tick = ticks;
 }
@@ -3750,6 +3780,7 @@ static void mount_timeout(void)
     mstate = MS_IDLE;
     destroy_nfs();
     nfs_reset = FALSE;              /* cb_mount puo' averlo rimesso */
+    if (hard_keep()) return;
     fail_pending(net_down ? NET_DOWN_ERR : ERROR_NO_DISK);
     if (net_down) probe_failed();
 }
@@ -4058,6 +4089,7 @@ static void dispatch(struct DosPacket *pkt)
             f->fh = NULL;               /* free_file non deve richiudere */
             if (nfs_close_async(nfs, fh, cb_end, r)) {
                 free_file(f);
+                r->noreplay = TRUE;
                 end_req(r, DOSFALSE, ERROR_NO_DISK);
             }
         }
@@ -4989,7 +5021,8 @@ void handler_main(const struct HandlerStartup *hs)
             if (mstate == MS_READY) connection_lost("richiesta fallita");
         }
         /* richieste rifatte dopo una connessione caduta: rimount */
-        if (mstate == MS_IDLE && !net_down && !IsListEmpty(&pending)) start_mount();
+        if (mstate == MS_IDLE && !net_down && !IsListEmpty(&pending) && !HARD_WAITING())
+            start_mount();
 
         if (req_sig && (sigs & req_sig)) handle_req();
 
