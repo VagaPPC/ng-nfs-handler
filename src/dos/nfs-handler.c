@@ -84,7 +84,7 @@ typedef struct timerequest timereq_t;
 #endif
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
-#define HANDLER_VERSION "nfs-handler 1.2.3 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
+#define HANDLER_VERSION "nfs-handler 1.2.4 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */
