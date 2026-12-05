@@ -1,0 +1,17 @@
+; Prova 1.2.3: rename che cambia solo maiuscole/minuscole.
+; Prima, sul server:  python3 prepara_123.py /exp/amigatest
+; Poi qui:            Execute rename.amiga
+; Infine, sul server: python3 prepara_123.py /exp/amigatest check
+FailAt 21
+Echo "== file: fcase.txt -> FCase.TXT (deve riuscire)"
+Rename amigatest:ren/fcase.txt amigatest:ren/FCase.TXT
+Echo "== cartella: casea -> CaseA (deve riuscire)"
+Rename amigatest:ren/casea amigatest:ren/CaseA
+List amigatest:ren
+List amigatest:ren/CaseA
+Echo "== Ora deve dare errore (a e A sono due file diversi):"
+Rename amigatest:ren/due/a amigatest:ren/due/A
+Echo "== contenuto di due/a e due/A (devono essere diversi):"
+Type amigatest:ren/due/a
+Type amigatest:ren/due/A
+Echo "== fine"

@@ -26,6 +26,8 @@ typedef struct {
     int  sync, case_, charset;      /* 0 = default (not written) */
     BOOL ro;
     BOOL nometa;                    /* UAEMETA=NO */
+    BOOL fsdb;                      /* UAEFSDB=YES */
+    BOOL hard;                      /* HARD=YES */
 } Config;
 
 extern const char *sync_lab[], *case_lab[], *charset_lab[];

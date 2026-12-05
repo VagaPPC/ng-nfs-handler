@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.2 -- NFS client filesystem handler for AmigaOS
+NG-nfs-handler 1.2.3 -- NFS client filesystem handler for AmigaOS
 =================================================================
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
@@ -123,7 +123,8 @@ press New for a new volume.
   Advanced page  the other options of section 5 (UID, GID, TIMEOUT...),
                  filled in with their default values. A new volume gets
                  UID=1000 GID=1000. "Amiga metadata" is UAEMETA (on by
-                 default). The "Time zone" menu fills in the TZ field:
+                 default), "Also _UAEFSDB.___" is UAEFSDB and "Hard
+                 mount" is HARD (both off by default). The "Time zone" menu fills in the TZ field:
                  System leaves it empty (time zone of the system), a
                  zone writes its POSIX string, Custom lets you type one.
 

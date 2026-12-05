@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.2 -- handler per filesystem NFS su AmigaOS
+NG-nfs-handler 1.2.3 -- handler per filesystem NFS su AmigaOS
 =============================================================
 
 NG-nfs-handler monta le condivisioni NFS di un server Linux (o di qualsiasi
@@ -124,7 +124,8 @@ New per un volume nuovo.
   Pagina Advanced  le altre opzioni del capitolo 5 (UID, GID, TIMEOUT...),
                    compilate con i valori predefiniti. Un volume nuovo
                    ha UID=1000 GID=1000. "Amiga metadata" è UAEMETA
-                   (attiva di serie). Il menu "Time zone" compila il campo
+                   (attiva di serie), "Also _UAEFSDB.___" è UAEFSDB e
+                   "Hard mount" è HARD (spente di serie). Il menu "Time zone" compila il campo
                    TZ: System lo lascia vuoto (fuso del sistema), un fuso
                    scrive la sua stringa POSIX, Custom ne fa scrivere una.
 

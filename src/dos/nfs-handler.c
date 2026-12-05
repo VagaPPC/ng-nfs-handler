@@ -84,7 +84,7 @@ typedef struct timerequest timereq_t;
 #endif
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
-#define HANDLER_VERSION "nfs-handler 1.2.2 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
+#define HANDLER_VERSION "nfs-handler 1.2.3 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */
@@ -2172,10 +2172,21 @@ static void end_req(struct Req *r, LONG res1, LONG res2)
         if (opt_hard) {
             /* HARD=YES: libnfs ritenta, ma su Amiga non sa riconnettersi
              * (dup2 non esiste) e la richiesta fallisce con la connessione:
-             * si rifa' dopo il rimount, senza limite */
+             * si rifa' dopo il rimount, senza limite. Dopo MAX_REPLAYS
+             * tentativi senza un successo il rimount aspetta
+             * HARD_RETRY_TICKS battiti: un errore che si ripete subito
+             * (EFAULT non viene solo dalla rete) non fa martellare il
+             * server con rimount a tutta velocita'. */
             if (r->pkt && !exiting && !r->noreplay) {
                 requeue = TRUE;
                 if (!nfs_destroying) drop_reset = TRUE;
+                if (++replays >= MAX_REPLAYS) {
+                    if (replays == MAX_REPLAYS)
+                        plog("   HARD=YES: %lu tentativi falliti, rimount ogni %d s",
+                             (unsigned long)replays, HARD_RETRY_TICKS * HEARTBEAT_SECS);
+                    hard_wait = TRUE;
+                    hard_tick = ticks;
+                }
             }
         } else if (real_timeout(r->t_start)) {
             set_net_down("richiesta scaduta");
