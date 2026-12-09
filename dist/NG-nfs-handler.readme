@@ -1,9 +1,9 @@
 Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
-Uploader:     VagaPPC (Benedetto Lorello)
+Uploader:     vagappc@yahoo.it (Benedetto Lorello)
 Type:         comm/net
 Version:      1.2.4
-Architecture: m68k-amigaos >= 3.1.0; ppc-amigaos >= 4.1.0; ppc-morphos >= 3.0; m68k-aros
+Architecture: m68k-amigaos; ppc-amigaos; ppc-morphos; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
               OS4: clib4.library 2.5 or newer (OS4Depot)
@@ -19,9 +19,8 @@ C:Dismount (OS4).
 Install with the Install-NG-nfs-handler icon (Installer, asks to accept
 the license and detects the system), or by hand: one archive for all
 systems, take the files from OS3/ (also for AROS 68k / ApolloOS), OS4/
-or MOS/. Each
-contains L/nfs-handler and an example mountlist with icon in
-Storage/DOSDrivers/.
+or MOS/. Each contains L/nfs-handler and an example mountlist with icon
+in Storage/DOSDrivers/.
 
 NFSPrefs, in the main drawer, creates, mounts and unmounts NFS volumes
 from a MUI window: it finds the NFS servers on the local network, lists
@@ -43,11 +42,10 @@ Features
   - case-insensitive names like every Amiga filesystem (optional)
   - Latin-1 <-> UTF-8 file name conversion, reversible %XX escapes
   - DOS notification (StartNotify) by polling
-  - lazy mount: can be mounted at boot before the TCP/IP stack is up
+  - lazy mount: the server is contacted only on the first access
   - automatic reconnection when the server restarts
   - clean unmount with NFSDismount (OS3, MorphOS, AROS) or C:Dismount
-    (OS4); on OS4 also
-    with files or locks still open
+    (OS4); on OS4 also with files or locks still open
   - OS4 and MorphOS: 64-bit packets, files larger than 4 GB
   - OS4: options also as tooltypes in the icon of the mountlist
   - TIMEOUT option: Mount gives up on an unreachable server
@@ -106,8 +104,8 @@ New in 1.2.0
   - build number in the version string of nfs-handler, NFSPrefs, nfsls
 
 Tested on a Vampire V4 (Roadshow 4.364), in Amiberry, on an AmigaOne
-X5000 (AmigaOS 4.1 FE, clib4 2.5), on a Mac mini G4 (MorphOS 3.21) and
-on ApolloOS (AROS 68k) on a Vampire V4.
+X5000 (AmigaOS 4.1 FE, clib4 2.5) and on a Mac mini G4 (MorphOS 3.21);
+earlier versions also on ApolloOS (AROS 68k) on a Vampire V4.
 On the Vampire it is as fast as smb2fs (about 2.5 MB/s reading, limited by
 the network hardware).
 
