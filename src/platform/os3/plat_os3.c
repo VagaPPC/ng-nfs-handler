@@ -79,16 +79,42 @@ int plat_tz_string(char *buf, int size, char *info, int isize)
     return 0;           /* niente regole dell'ora legale nel sistema */
 }
 
+static ULONG    eclock_hz, mono_base;
+static uint64_t eclock_base;
+
+static ULONG dos_secs(void)
+{
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return ds.ds_Days * 86400 + ds.ds_Minute * 60 + ds.ds_Tick / TICKS_PER_SECOND;
+}
+
 ULONG plat_eclock_open(struct Device *timer)
 {
     struct EClockVal ev;
     TimerBase = (void *)timer;
-    return TimerBase ? ReadEClock(&ev) : 0;
+    eclock_hz = TimerBase ? ReadEClock(&ev) : 0;
+    /* orologio continuo: ora del DOS adesso + tempo dell'EClock da adesso */
+    if (eclock_hz) eclock_base = ((uint64_t)ev.ev_hi << 32) | ev.ev_lo;
+    mono_base = dos_secs();
+    return eclock_hz;
 }
 
 void plat_eclock_close(void)
 {
     TimerBase = NULL;
+    eclock_hz = 0;
+}
+
+ULONG plat_mono_secs(void)
+{
+    if (TimerBase && eclock_hz) {
+        struct EClockVal ev;
+        ReadEClock(&ev);
+        return mono_base +
+               (ULONG)(((((uint64_t)ev.ev_hi << 32) | ev.ev_lo) - eclock_base) / eclock_hz);
+    }
+    return dos_secs();
 }
 
 uint64_t plat_eclock_read(void)

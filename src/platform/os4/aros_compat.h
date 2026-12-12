@@ -51,6 +51,15 @@
 ssize_t amiga_readv(int fd, const struct iovec *iov, int iovcnt);
 ssize_t amiga_writev(int fd, const struct iovec *iov, int iovcnt);
 
+/* time() di clib4 passa da una protezione interna condivisa da tutti i
+ * programmi clib4 (fuso orario). Un programma clib4 che, mentre la tiene,
+ * apre un file sul volume (ls -l: setlocale/tzset apre "POSIX" nella
+ * cartella corrente) aspettava l'handler, e l'handler, in time() dentro
+ * rpc_current_time() di libnfs, aspettava lui: sistema bloccato. libnfs usa
+ * time() solo come orologio: basta DateStamp del DOS, come su OS3/MorphOS. */
+#define time(t) amiga_time(t)
+time_t amiga_time(time_t *t);
+
 /* Con clib4 lo stack TCP lo apre la libreria per ogni processo: nel nucleo
  * resta solo il controllo che bsdsocket.library ci sia. */
 int  amiga_socket_init(void);

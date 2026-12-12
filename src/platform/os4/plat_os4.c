@@ -272,6 +272,16 @@ int  amiga_socket_ready(void) { return sock_ok; }
 /* readv/writev sui socket con recv/send (vedi aros_compat.h) */
 #undef readv
 #undef writev
+/* time() senza clib4 (vedi aros_compat.h). A libnfs serve solo come
+ * orologio per timeout e xid: orologio monotono, che non salta quando si
+ * corregge l'ora del sistema */
+time_t amiga_time(time_t *t)
+{
+    time_t r = (time_t)plat_mono_secs();
+    if (t) *t = r;
+    return r;
+}
+
 ssize_t amiga_readv(int fd, const struct iovec *iov, int iovcnt)
 {
     ssize_t total = 0;
@@ -558,18 +568,44 @@ int plat_tz_string(char *buf, int size, char *info, int isize)
     return ok;
 }
 
+static ULONG    eclock_hz, mono_base;
+static uint64_t eclock_base;
+
+static ULONG dos_secs(void)
+{
+    struct DateStamp ds;
+    IDOS->DateStamp(&ds);
+    return ds.ds_Days * 86400 + ds.ds_Minute * 60 + ds.ds_Tick / TICKS_PER_SECOND;
+}
+
 ULONG plat_eclock_open(struct Device *timer)
 {
     struct EClockVal ev;
     ITimer = timer ? (struct TimerIFace *)IExec->GetInterface((struct Library *)timer,
                                                               "main", 1, NULL) : NULL;
-    return ITimer ? ITimer->ReadEClock(&ev) : 0;
+    eclock_hz = ITimer ? ITimer->ReadEClock(&ev) : 0;
+    /* orologio continuo: ora del DOS adesso + tempo dell'EClock da adesso */
+    if (eclock_hz) eclock_base = ((uint64_t)ev.ev_hi << 32) | ev.ev_lo;
+    mono_base = dos_secs();
+    return eclock_hz;
 }
 
 void plat_eclock_close(void)
 {
     if (ITimer) IExec->DropInterface((struct Interface *)ITimer);
     ITimer = NULL;
+    eclock_hz = 0;
+}
+
+ULONG plat_mono_secs(void)
+{
+    if (ITimer && eclock_hz) {
+        struct EClockVal ev;
+        ITimer->ReadEClock(&ev);
+        return mono_base +
+               (ULONG)(((((uint64_t)ev.ev_hi << 32) | ev.ev_lo) - eclock_base) / eclock_hz);
+    }
+    return dos_secs();
 }
 
 uint64_t plat_eclock_read(void)

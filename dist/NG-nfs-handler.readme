@@ -2,7 +2,7 @@ Short:        NFSv3 client filesystem handler
 Author:       VagaPPC (Benedetto Lorello)
 Uploader:     vagappc@yahoo.it (Benedetto Lorello)
 Type:         comm/net
-Version:      1.2.4
+Version:      1.2.5
 Architecture: m68k-amigaos; ppc-amigaos; ppc-morphos; m68k-aros
 Distribution: Aminet
 Requires:     OS3: 68020+, bsdsocket.library (Roadshow, AmiTCP, Miami, ...)
@@ -56,6 +56,15 @@ Features
     or timezone.library on OS4
   - NFSPrefs: MUI tool to create, mount and unmount volumes, with server
     search, export list, time zone and metadata settings
+
+New in 1.2.5
+  - OS4: "ls -l" (and other programs that open locale.library or
+    timezone.library) no longer freezes access to all disks
+  - "cd .." no longer climbs a directory: "." and ".." give "object not
+    found" as on FFS; %2F and %00 in names are refused
+  - timeouts no longer misfire when the system clock is changed
+  - metadata are left untouched if they cannot be read (low memory),
+    instead of being rewritten without comment and H/S/P/A bits
 
 New in 1.2.4
   - NFSPrefs 0.5: the usual MUI menus (About, About MUI, Quit, MUI

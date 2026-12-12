@@ -51,6 +51,11 @@ ULONG    plat_eclock_open(struct Device *timer);
 void     plat_eclock_close(void);
 uint64_t plat_eclock_read(void);
 
+/* Secondi da un istante fisso, che non salta quando si corregge l'ora del
+ * sistema (EClock, dopo plat_eclock_open; prima l'orologio del DOS). Per
+ * timeout, cache e intervalli: time() di libnfs e now_secs(). */
+ULONG    plat_mono_secs(void);
+
 /* Aspetta eventi sul socket fd (events = POLLIN|POLLOUT) e/o i segnali in
  * *sigs. In uscita *sigs contiene i segnali arrivati. Ritorna gli eventi del
  * socket (POLLIN|POLLOUT, 0 se nessuno) o -1 se l'attesa sul socket e'
