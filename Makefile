@@ -13,16 +13,17 @@
 # Implementate: os3, os4, mos.
 
 PLATFORM ?= os3
+# Percorsi delle toolchain: CrossCompilazioneAmiga/env.mk (M68K_TC, OS4_TC,
+# MOS_TC). Si ridefiniscono con make M68K_PREFIX=... / OS4_SDK=... / MOS_PREFIX=...
+AMIGA_CROSS ?= $(HOME)/Documenti/progettiLLM/CrossCompilazioneAmiga
+-include $(AMIGA_CROSS)/env.mk
 .DEFAULT_GOAL := all
 BUILD    := build/$(PLATFORM)
 
 # ---------------------------------------------------------------- os3 ----
 ifeq ($(PLATFORM),os3)
-# bebbo amiga-gcc: /opt/amiga e' il prefisso standard; altrimenti
-# make M68K_PREFIX=/percorso/del/toolchain
-M68K_GCC    := $(firstword $(wildcard /opt/amiga/bin/m68k-amigaos-gcc) \
-               $(wildcard $(HOME)/toolchains/m68k-amigaos/opt/appveyor/build-agent/opt/amiga/bin/m68k-amigaos-gcc))
-M68K_PREFIX ?= $(patsubst %/bin/m68k-amigaos-gcc,%,$(M68K_GCC))
+# bebbo amiga-gcc: make M68K_PREFIX=/percorso/del/toolchain se non e' M68K_TC
+M68K_PREFIX ?= $(M68K_TC)
 CC          := $(M68K_PREFIX)/bin/m68k-amigaos-gcc
 CPUFLAGS    := -m68020
 # Handler: niente startup code ne' libc, entry = prima funzione del codice
@@ -45,10 +46,8 @@ endif
 
 ifeq ($(PLATFORM),os4)
 # adtools ppc-amigaos-gcc con clib4 (2.x, l'SDK di clib4 in SDK/clib4)
-OS4_GCC := $(firstword $(wildcard /opt/ppc-amigaos/bin/ppc-amigaos-gcc) \
-           $(wildcard $(HOME)/toolchains/bin/ppc-amigaos-gcc) ppc-amigaos-gcc)
-OS4_SDK ?= $(firstword $(wildcard /opt/ppc-amigaos/ppc-amigaos/SDK) \
-           $(wildcard $(HOME)/toolchains/ppc-amigaos-rootfs/opt/ppc-amigaos/ppc-amigaos/SDK))
+# (le specs della toolchain puntano gia' al suo SDK: niente -specs=)
+OS4_GCC := $(OS4_CC)
 CC      := $(OS4_GCC)
 AR      := $(patsubst %-gcc,%-ar,$(OS4_GCC))
 STRIP   := $(patsubst %-gcc,%-strip,$(OS4_GCC))
@@ -60,8 +59,8 @@ endif
 ifeq ($(PLATFORM),mos)
 # MorphOS: ppc-morphos-gcc (AmigaPorts + SDK ufficiale). Come OS3: niente
 # startup code ne' libc dell'SDK nell'handler, minilibc; entry __start in
-# plat_mos.c. make MOS_PREFIX=/percorso se non e' in /opt/ppc-morphos
-MOS_PREFIX ?= $(firstword $(wildcard /opt/ppc-morphos) $(wildcard $(HOME)/toolchains/ppc-morphos))
+# plat_mos.c. make MOS_PREFIX=/percorso se non e' MOS_TC
+MOS_PREFIX ?= $(MOS_TC)
 CC          := $(MOS_PREFIX)/bin/ppc-morphos-gcc
 AR          := $(MOS_PREFIX)/bin/ppc-morphos-ar
 CPUFLAGS    :=
@@ -289,13 +288,10 @@ DIST_DIR  := $(DIST_TOP)/NG-nfs-handler
 # Toolchain dai prefissi gia' usati per compilare (M68K_PREFIX, OS4_SDK),
 # cosi' "make dist M68K_PREFIX=... OS4_SDK=..." vale anche qui.
 OS3_STRIP := $(if $(M68K_PREFIX),$(M68K_PREFIX)/bin/m68k-amigaos-strip,m68k-amigaos-strip)
-OS4_STRIP := $(firstword $(wildcard /opt/ppc-amigaos/bin/ppc-amigaos-strip) \
-             $(wildcard $(HOME)/toolchains/bin/ppc-amigaos-strip) ppc-amigaos-strip)
-DIST_OS4_SDK := $(or $(OS4_SDK),$(firstword $(wildcard /opt/ppc-amigaos/ppc-amigaos/SDK) \
-                $(wildcard $(HOME)/toolchains/ppc-amigaos-rootfs/opt/ppc-amigaos/ppc-amigaos/SDK)))
+OS4_STRIP := $(OS4_TC)/bin/ppc-amigaos-strip
+DIST_OS4_SDK := $(OS4_SDK)
 CLIB4_LICENSE := $(DIST_OS4_SDK)/clib4/LICENSE
-DIST_MOS_PREFIX := $(or $(MOS_PREFIX),$(firstword $(wildcard /opt/ppc-morphos) \
-                   $(wildcard $(HOME)/toolchains/ppc-morphos)))
+DIST_MOS_PREFIX := $(or $(MOS_PREFIX),$(MOS_TC))
 MOS_STRIP := $(DIST_MOS_PREFIX)/bin/ppc-morphos-strip
 
 # distdir: solo la cartella build/dist (per le prove); dist: anche il .lha

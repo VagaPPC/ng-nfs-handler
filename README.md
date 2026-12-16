@@ -42,7 +42,8 @@ Cross-compiled on Linux. AmigaOS 3.x: [bebbo's amiga-gcc](https://github.com/beb
 (m68k-amigaos-gcc 6.5), set `M68K_PREFIX` if it is not in the default location.
 AmigaOS 4.1: adtools ppc-amigaos-gcc with the clib4 SDK, set `OS4_SDK` if needed.
 MorphOS: ppc-morphos-gcc built from [AmigaPorts](https://github.com/AmigaPorts/ppc-morphos-gcc)
-with the official SDK, set `MOS_PREFIX` if it is not in `/opt/ppc-morphos`.
+with the official SDK, set `MOS_PREFIX` if needed.
+The default toolchain paths come from `$(AMIGA_CROSS)/env.mk`.
 
     make                       # build/os3/: nfs-handler, NFSDismount, nfsls, NotifyTest, NFSPrefs
     make PLATFORM=os4 handler  # build/os4/nfs-handler
