@@ -47,15 +47,17 @@ L'archivio ha un cassetto per sistema: OS3/ (AmigaOS 3.x, 68k), OS4/
 (AmigaOS 4.1, PPC) e MOS/ (MorphOS, PPC). AROS 68k e ApolloOS usano i file
 di OS3/.
 
-Il modo più semplice è l'icona Install-NG-nfs-handler nel cassetto
-principale dell'archivio (Installer, sempre al livello Expert). Chiede la lingua, la licenza (va
+Il modo più semplice è l'icona Install-NG-nfs-handler (Install-nfs-handler
+nell'archivio di Easy2Install) nel cassetto principale dell'archivio
+(Installer, sempre al livello Expert). Chiede la lingua, la licenza (va
 accettata) e il sistema (riconosciuto, si può cambiare), poi copia
 l'handler in L: e NFSDismount in C: (AmigaOS 4.1: niente NFSDismount).
 Passi facoltativi, ognuno si può saltare: gli strumenti di prova (AmigaOS
 3.x e AROS 68k), NFSPrefs con la sua icona in SYS:Prefs o un altro
 cassetto (avvisa se manca MUI), la mountlist di esempio come
-SYS:Storage/DOSDrivers/NFS0 (con icona) e questa documentazione (AmigaGuide e testo, in inglese,
-italiano o entrambe) in SYS:Docs, SYS:Documentation o un altro cassetto.
+SYS:Storage/DOSDrivers/NFS0 (con icona) e questa documentazione
+(AmigaGuide e testo, in inglese, italiano o entrambe) in SYS:Docs,
+SYS:Documentation o un altro cassetto.
 
 Per installare a mano, su AmigaOS 3.x e AROS 68k:
 

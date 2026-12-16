@@ -158,14 +158,14 @@ BUILDNUM_INC  = @n=$$(cat $@ 2>/dev/null || echo 0); echo $$((n + 1)) > $@; echo
 buildnum_defs = -DBUILD_NUM=$(shell cat $(1)) -DBUILD_DATE='"$(shell date +%d.%m.%Y)"'
 
 BUILDNUM_FILE := .buildnum
-HANDLER_SRCS  := src/dos/nfs-handler.c src/dos/tz.c src/dos/tz.h src/dos/uaem.c src/dos/uaem.h \
+HANDLER_SRCS  := src/dos/nfs-handler.c src/dos/version.h src/dos/tz.c src/dos/tz.h src/dos/uaem.c src/dos/uaem.h \
                  src/platform/platform.h \
                  $(wildcard src/platform/*/*.c src/platform/*/*.s src/libc/minilibc.*)
 $(BUILDNUM_FILE): $(HANDLER_SRCS)
 	$(call BUILDNUM_INC,nfs-handler)
 BUILDNUM_DEFS = $(call buildnum_defs,$(BUILDNUM_FILE))
 
-$(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/tz.h src/dos/uaem.h $(HANDLER_DEPS) $(BUILDNUM_FILE)
+$(BUILD)/obj/src/dos/nfs-handler.o: src/dos/nfs-handler.c src/dos/version.h src/dos/tz.h src/dos/uaem.h $(HANDLER_DEPS) $(BUILDNUM_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBNFS_CFLAGS) $(PLAT_INC) $(BUILDNUM_DEFS) -Wall -Wextra -Wno-unused-parameter -c $< -o $@
 
@@ -220,7 +220,7 @@ $(BUILD)/obj/mountlist_icon.h: src/prefs/mountlist.info
 # elenco degli export (tappa 2): exports.c con libnfs, compilato come libnfs
 PREFS_SRCS := src/prefs/nfsprefs.c src/prefs/core.c src/prefs/core.h src/prefs/exports.h \
               src/prefs/exports.c src/prefs/about_art.h src/prefs/mui_stubs.c src/prefs/mountlist.info \
-              src/dos/tz.c src/dos/tz.h
+              src/dos/tz.c src/dos/tz.h src/dos/version.h
 .buildnum-nfsprefs: $(PREFS_SRCS)
 	$(call BUILDNUM_INC,NFSPrefs)
 
@@ -334,11 +334,21 @@ distdir:
 	git ls-files -z -- Makefile Makefile.amiga README.md COPYING src tools libnfs test doc dist | \
 	    xargs -0 cp --parents -t $(DIST_DIR)/Source/
 
+# Easy2Install: stesso contenuto, cassetto nfs-handler/ e script
+# Install-nfs-handler (vedi tools/dist-e2i.py); versione dall'handler
+E2I_TOP  := build/dist-e2i
+DIST_VER  = $(shell sed -n 's/.*PKG_VERSION "\([0-9.]*\)".*/\1/p' src/dos/version.h)
+
 dist: distdir
-	rm -f build/NG-nfs-handler.lha
+	rm -f build/NG-nfs-handler.lha build/NG-nfs-handler.readme build/nfs-handler_*.lha
 	@# tutto in un solo cassetto: NG-nfs-handler/ (readme compreso)
 	cd $(DIST_TOP) && lha -aq ../NG-nfs-handler.lha NG-nfs-handler
-	@echo "Creato build/NG-nfs-handler.lha"
+	@echo "Creato build/NG-nfs-handler.lha (Aminet)"
+	python3 tools/dist-e2i.py $(DIST_DIR) $(E2I_TOP)/nfs-handler
+	cd $(E2I_TOP) && lha -aq ../nfs-handler_$(DIST_VER).lha nfs-handler
+	@echo "Creato build/nfs-handler_$(DIST_VER).lha (Easy2Install)"
+	@# readme accanto agli archivi, per l'upload (Aminet vuole nome.lha + nome.readme)
+	cp dist/NG-nfs-handler.readme build/
 
 clean:
 	rm -rf build

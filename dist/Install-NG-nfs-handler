@@ -37,8 +37,8 @@
     (askdir
       (prompt
         (if #it
-          "Seleziona il cassetto NG-nfs-handler dell'archivio (quello con OS3, OS4, MOS e Docs)."
-          "Select the NG-nfs-handler drawer of the archive (the one with OS3, OS4, MOS and Docs)."))
+          "Seleziona il cassetto principale dell'archivio (quello con OS3, OS4, MOS e Docs)."
+          "Select the main drawer of the archive (the one with OS3, OS4, MOS and Docs)."))
       (help @askdir-help)
       (default "SYS:")
       (disk))))
