@@ -16,11 +16,11 @@ normal AmigaDOS volume. It is a DOS handler: put it in L:, mount it with a
 standard mountlist and unmount it with NFSDismount (OS3, MorphOS) or
 C:Dismount (OS4).
 
-Install with the Install-NG-nfs-handler icon (Install-nfs-handler in the
-Easy2Install archive; Installer, asks to accept the license and detects
-the system), or by hand: one archive for all systems, take the files from
-OS3/ (also for AROS 68k / ApolloOS), OS4/ or MOS/. Each contains
-L/nfs-handler and an example mountlist with icon in Storage/DOSDrivers/.
+Install with the Install-nfs-handler icon (Installer, asks to accept the
+license and detects the system), or by hand: one archive for all systems,
+take the files from OS3/ (also for AROS 68k / ApolloOS), OS4/ or MOS/.
+Each contains L/nfs-handler and an example mountlist with icon in
+Storage/DOSDrivers/.
 
 NFSPrefs, in the main drawer, creates, mounts and unmounts NFS volumes
 from a MUI window: it finds the NFS servers on the local network, lists
@@ -66,8 +66,8 @@ New in 1.2.5
   - metadata are left untouched if they cannot be read (low memory),
     instead of being rewritten without comment and H/S/P/A bits
   - NFSPrefs 0.6: the About window shows the package version
-  - an archive for Easy2Install (nfs-handler_<version>.lha, script
-    Install-nfs-handler); on Aminet the name stays NG-nfs-handler
+  - archive nfs-handler_<version>.lha with drawer nfs-handler/ and script
+    Install-nfs-handler (was NG-nfs-handler), as Easy2Install expects
 
 New in 1.2.4
   - NFSPrefs 0.5: the usual MUI menus (About, About MUI, Quit, MUI

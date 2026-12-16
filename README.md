@@ -48,7 +48,7 @@ The default toolchain paths come from `$(AMIGA_CROSS)/env.mk`.
     make                       # build/os3/: nfs-handler, NFSDismount, nfsls, NotifyTest, NFSPrefs
     make PLATFORM=os4 handler  # build/os4/nfs-handler
     make PLATFORM=mos handler  # build/mos/nfs-handler
-    make dist                  # build/NG-nfs-handler.lha: OS3, OS4, MorphOS binaries, docs, sources
+    make dist                  # build/nfs-handler_<version>.lha: OS3, OS4, MorphOS binaries, docs, sources
 
 ### Building on the Amiga
 

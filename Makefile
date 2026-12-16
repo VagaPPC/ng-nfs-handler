@@ -284,7 +284,7 @@ $(BUILD)/NFSDismount: tools/nfsdismount/nfsdismount.c | $(BUILD)
 # In Source/ vanno SOLO i file tracciati da git: le mountlist con i dati
 # della rete locale (test/*/local/, escluse da git) non devono uscire.
 DIST_TOP  := build/dist
-DIST_DIR  := $(DIST_TOP)/NG-nfs-handler
+DIST_DIR  := $(DIST_TOP)/nfs-handler
 # Toolchain dai prefissi gia' usati per compilare (M68K_PREFIX, OS4_SDK),
 # cosi' "make dist M68K_PREFIX=... OS4_SDK=..." vale anche qui.
 OS3_STRIP := $(if $(M68K_PREFIX),$(M68K_PREFIX)/bin/m68k-amigaos-strip,m68k-amigaos-strip)
@@ -327,28 +327,26 @@ distdir:
 	cp doc/nfs-handler.txt doc/nfs-handler.it.txt COPYING $(DIST_DIR)/Docs/
 	cp libnfs/COPYING $(DIST_DIR)/Docs/COPYING.libnfs
 	cp $(CLIB4_LICENSE) $(DIST_DIR)/Docs/COPYING.clib4
-	cp dist/NG-nfs-handler.readme $(DIST_DIR)/
-	cp dist/Install-NG-nfs-handler dist/Install-NG-nfs-handler.info $(DIST_DIR)/
+	cp dist/nfs-handler.readme $(DIST_DIR)/
+	cp dist/Install-nfs-handler dist/Install-nfs-handler.info $(DIST_DIR)/
 	python3 tools/txt2guide.py doc/nfs-handler.txt $(DIST_DIR)/Docs/nfs-handler.guide
 	python3 tools/txt2guide.py doc/nfs-handler.it.txt $(DIST_DIR)/Docs/nfs-handler.it.guide
 	git ls-files -z -- Makefile Makefile.amiga README.md COPYING src tools libnfs test doc dist | \
 	    xargs -0 cp --parents -t $(DIST_DIR)/Source/
 
-# Easy2Install: stesso contenuto, cassetto nfs-handler/ e script
-# Install-nfs-handler (vedi tools/dist-e2i.py); versione dall'handler
-E2I_TOP  := build/dist-e2i
+# Un solo archivio per tutti: nfs-handler_<versione>.lha con il cassetto
+# nfs-handler/ e lo script Install-nfs-handler. Niente "NG-" nei nomi:
+# Easy2Install riconosce l'installazione cercando in L: un file con il
+# nome dell'archivio (L:nfs-handler). Il readme accanto, per l'upload
+# (Aminet vuole nome.lha + nome.readme). Versione da src/dos/version.h.
 DIST_VER  = $(shell sed -n 's/.*PKG_VERSION "\([0-9.]*\)".*/\1/p' src/dos/version.h)
+DIST_LHA  = nfs-handler_$(DIST_VER)
 
 dist: distdir
-	rm -f build/NG-nfs-handler.lha build/NG-nfs-handler.readme build/nfs-handler_*.lha
-	@# tutto in un solo cassetto: NG-nfs-handler/ (readme compreso)
-	cd $(DIST_TOP) && lha -aq ../NG-nfs-handler.lha NG-nfs-handler
-	@echo "Creato build/NG-nfs-handler.lha (Aminet)"
-	python3 tools/dist-e2i.py $(DIST_DIR) $(E2I_TOP)/nfs-handler
-	cd $(E2I_TOP) && lha -aq ../nfs-handler_$(DIST_VER).lha nfs-handler
-	@echo "Creato build/nfs-handler_$(DIST_VER).lha (Easy2Install)"
-	@# readme accanto agli archivi, per l'upload (Aminet vuole nome.lha + nome.readme)
-	cp dist/NG-nfs-handler.readme build/
+	rm -f build/nfs-handler_*.lha build/nfs-handler_*.readme
+	cd $(DIST_TOP) && lha -aq ../$(DIST_LHA).lha nfs-handler
+	cp dist/nfs-handler.readme build/$(DIST_LHA).readme
+	@echo "Creato build/$(DIST_LHA).lha (+ .readme)"
 
 clean:
 	rm -rf build
