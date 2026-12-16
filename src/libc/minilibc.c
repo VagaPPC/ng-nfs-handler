@@ -444,17 +444,17 @@ int sprintf(char *d, const char *f, ...)
 
 /* ----------------------------------------------------------------- varie */
 
-/* Secondi dal 1970 (ora locale: libnfs lo usa solo per i timeout).
+/* libnfs usa time() solo come orologio per timeout e xid: orologio
+ * monotono della piattaforma, che non salta quando si corregge l'ora del
+ * sistema (prima un salto in avanti faceva "scadere" le richieste in corso).
  * Va dichiarata con time_t come nell'SDK: su MorphOS time_t e' a 64 bit e
  * libnfs legge il risultato da due registri; con "long" la meta' bassa era
  * un valore a caso e le richieste "scadevano" dopo pochi millisecondi. */
+ULONG plat_mono_secs(void);
+
 time_t time(time_t *t)
 {
-    struct DateStamp ds;
-    time_t s;
-    DateStamp(&ds);
-    s = ds.ds_Days * 86400 + ds.ds_Minute * 60 + ds.ds_Tick / TICKS_PER_SECOND
-        + 252460800;
+    time_t s = (time_t)plat_mono_secs();
     if (t) *t = s;
     return s;
 }

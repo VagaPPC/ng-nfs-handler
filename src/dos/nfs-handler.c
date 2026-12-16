@@ -84,7 +84,8 @@ typedef struct timerequest timereq_t;
 #endif
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
-#define HANDLER_VERSION "nfs-handler 1.2.4 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
+#include "version.h"
+#define HANDLER_VERSION "nfs-handler " PKG_VERSION " build " VSTR(BUILD_NUM) " (" BUILD_DATE ")"
 static const char verstag[] __attribute__((used)) = "$VER: " HANDLER_VERSION;
 
 /* tipi NFSv3 (libnfs-raw-nfs.h) */
@@ -516,7 +517,12 @@ static int amiga_to_utf8(const char *in, int len, char *out, int outsz)
         if (o + 3 >= outsz) return -1;
         if (!opt_raw_charset && c == '%' && i + 2 < len &&
             hexval(in[i + 1]) >= 0 && hexval(in[i + 2]) >= 0) {
-            out[o++] = (char)(hexval(in[i + 1]) * 16 + hexval(in[i + 2]));
+            int b = hexval(in[i + 1]) * 16 + hexval(in[i + 2]);
+            /* %2F e %00: '/' e il byte zero non possono stare in un nome
+             * sul server; '/' dentro un componente faceva "x%2F..%2Fy" ->
+             * "/dir/x/../y", aggirando il controllo su ".." */
+            if (b == '/' || b == 0) return -1;
+            out[o++] = (char)b;
             i += 2;
         } else if (!opt_raw_charset && c >= 0x80) {
             out[o++] = (char)(0xC0 | (c >> 6));
@@ -572,6 +578,13 @@ static char *resolve_path(struct NLock *base, const char *name, LONG *errp)
             int n = e ? (int)(e - p) : (int)strlen(p);
             if (amiga_to_utf8(p, n, comp, sizeof(comp)) < 0) {
                 *errp = ERROR_INVALID_COMPONENT_NAME; return NULL;
+            }
+            /* "." e ".." per AmigaDOS sono nomi qualsiasi, che su un server
+             * Unix non possono esistere: come FFS, oggetto non trovato.
+             * Prima "cd .." saliva di cartella con il lock "/dir/.." (prompt
+             * "vol:../", ParentDir e confronti dei lock sbagliati). */
+            if (!strcmp(comp, ".") || !strcmp(comp, "..")) {
+                *errp = ERROR_OBJECT_NOT_FOUND; return NULL;
             }
             if (hidden_name(comp)) {    /* file accessori (UAEMETA): nomi riservati */
                 *errp = ERROR_INVALID_COMPONENT_NAME; return NULL;
@@ -783,11 +796,10 @@ struct MFetch {
 
 static struct DirMeta *dmcache[DM_SLOTS];
 
+/* per intervalli (cache, timeout): orologio monotono, vedi plat_mono_secs */
 static ULONG now_secs(void)
 {
-    struct DateStamp d;
-    DateStamp(&d);
-    return d.ds_Days * 86400 + d.ds_Minute * 60 + d.ds_Tick / TICKS_PER_SECOND;
+    return plat_mono_secs();
 }
 
 /* 1 se path e' a o sta dentro a */
@@ -1861,11 +1873,17 @@ static void mw_step(struct Req *r)
     case 0:                             /* letture in parallelo */
         w->isdir = FALSE;
         r->mwait = 0;
-        mf_start(r, uaem_path(w->path, NULL), -5, UAEM_MAX, NULL);
+        /* lettura che non parte (memoria, richiesta non accodata): non si
+         * sa cosa c'e', come per una lettura fallita. Prima si andava avanti
+         * come se il .uaem non ci fosse e si riscriveva da zero (commento e
+         * bit H/S/P/A persi). */
+        if (!mf_start(r, uaem_path(w->path, NULL), -5, UAEM_MAX, NULL) && !w->rderr)
+            w->rderr = -5;
         if (fsdb_absent(w->parent)) w->fsdb_read = TRUE;
         else if (opt_fsdb) {
             w->fsdb_read = TRUE;
-            mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+            if (!mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL) && !w->rderr)
+                w->rderr = -5;
         }
         if (!w->have_st && w->op != MW_DELETE && !nfs_destroying &&
             !nfs_stat64_async(nfs, w->path, cb_mw_stat, r)) r->mwait++;
@@ -1891,7 +1909,12 @@ static void mw_step(struct Req *r)
             w->fsdb_read = TRUE;
             if (rd) {
                 r->mwait = 0;
-                mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL);
+                if (!mf_start(r, join_path(w->parent, FSDB_NAME), -6, FSDB_MAX, NULL)) {
+                    w->rderr = -5;          /* come sopra: non si scrive */
+                    w->step = 1;
+                    mw_step(r);
+                    return;
+                }
                 if (r->mwait) { w->step = 1; return; }
             }
         }
@@ -5115,18 +5138,6 @@ void handler_main(const struct HandlerStartup *hs)
     }
 
     /* --- uscita: pulizia che richiede DOS/rete PRIMA di Forbid --- */
-    if (timer_ok) {
-        if (timer_pending) {
-            AbortIO((struct IORequest *)treq);
-            WaitIO((struct IORequest *)treq);
-        }
-        plat_eclock_close();
-        plat_req_close();
-        eclock_freq = 0;
-        CloseDevice((struct IORequest *)treq);
-    }
-    if (treq)  DeleteIORequest((struct IORequest *)treq);
-    if (tport) DeleteMsgPort(tport);
 
     /* Richieste ancora in attesa del mount: il device se ne va, quindi
      * ERROR_DEVICE_NOT_MOUNTED. Poi, se ce n'erano, un secondo di pausa
@@ -5155,6 +5166,20 @@ void handler_main(const struct HandlerStartup *hs)
     plog("   totale RPC inviate: %lu", (unsigned long)rpc_calls);
     destroy_nfs();
     amiga_socket_exit();
+    /* timer chiuso solo ora: l'orologio di libnfs (plat_mono_secs) resta lo
+     * stesso fino a destroy_nfs, niente richieste "scadute" in chiusura */
+    if (timer_ok) {
+        if (timer_pending) {
+            AbortIO((struct IORequest *)treq);
+            WaitIO((struct IORequest *)treq);
+        }
+        plat_eclock_close();
+        plat_req_close();
+        eclock_freq = 0;
+        CloseDevice((struct IORequest *)treq);
+    }
+    if (treq)  DeleteIORequest((struct IORequest *)treq);
+    if (tport) DeleteMsgPort(tport);
     rem_volume();
     plog("==== uscita (%s) ====", !die_pkt ? "orfano" :
          die_pkt->dp_Type == ACTION_DIE ? "ACTION_DIE" : "ACTION_SHUTDOWN");

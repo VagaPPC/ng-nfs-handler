@@ -56,6 +56,7 @@
 #include "core.h"
 #include "exports.h"
 #include "about_art.h"
+#include "version.h"          /* PKG_VERSION, da src/dos (-Isrc/dos) */
 
 #ifndef IPTR
 #define IPTR ULONG
@@ -74,7 +75,7 @@
 #define VSTR2(x) #x
 #define VSTR(x)  VSTR2(x)
 static const char verstag[] __attribute__((used)) =
-    "$VER: NFSPrefs 0.5 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
+    "$VER: NFSPrefs 0.6 build " VSTR(BUILD_NUM) " (" BUILD_DATE ")";
 
 extern struct ExecBase *SysBase;
 
@@ -680,7 +681,7 @@ static void do_about(void)
             logo ? Child : TAG_IGNORE, (IPTR)logo,
             Child, ctext("\33bNFSPrefs"),
             Child, ctext(ver),
-            Child, ctext("volumes of NG-nfs-handler"),
+            Child, ctext("Version: NG-nfs-handler " PKG_VERSION),
             Child, ctext("by \33bVagaPPC\33n (Benedetto Lorello)"),
             Child, ctext("GNU Lesser General Public License 2.1"),
             Child, ctext("Mail: vagappc@yahoo.it"),

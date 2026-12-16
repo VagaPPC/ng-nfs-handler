@@ -1,4 +1,4 @@
-; $VER: Install-NG-nfs-handler 1.2.4 (05.12.2026)
+; $VER: Install-nfs-handler 1.2.5 (12.12.2026)
 ;
 ; Script per Installer: AmigaOS 3.x, AmigaOS 4.1, MorphOS, AROS 68k.
 ; Livello utente sempre Expert, qualunque livello scelga l'utente: in
@@ -37,8 +37,8 @@
     (askdir
       (prompt
         (if #it
-          "Seleziona il cassetto NG-nfs-handler dell'archivio (quello con OS3, OS4, MOS e Docs)."
-          "Select the NG-nfs-handler drawer of the archive (the one with OS3, OS4, MOS and Docs)."))
+          "Seleziona il cassetto principale dell'archivio (quello con OS3, OS4, MOS e Docs)."
+          "Select the main drawer of the archive (the one with OS3, OS4, MOS and Docs)."))
       (help @askdir-help)
       (default "SYS:")
       (disk))))

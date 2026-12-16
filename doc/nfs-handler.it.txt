@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.4 -- handler per filesystem NFS su AmigaOS
+NG-nfs-handler 1.2.5 -- handler per filesystem NFS su AmigaOS
 =============================================================
 
 NG-nfs-handler monta le condivisioni NFS di un server Linux (o di qualsiasi
@@ -47,15 +47,16 @@ L'archivio ha un cassetto per sistema: OS3/ (AmigaOS 3.x, 68k), OS4/
 (AmigaOS 4.1, PPC) e MOS/ (MorphOS, PPC). AROS 68k e ApolloOS usano i file
 di OS3/.
 
-Il modo più semplice è l'icona Install-NG-nfs-handler nel cassetto
-principale dell'archivio (Installer, sempre al livello Expert). Chiede la lingua, la licenza (va
-accettata) e il sistema (riconosciuto, si può cambiare), poi copia
-l'handler in L: e NFSDismount in C: (AmigaOS 4.1: niente NFSDismount).
-Passi facoltativi, ognuno si può saltare: gli strumenti di prova (AmigaOS
-3.x e AROS 68k), NFSPrefs con la sua icona in SYS:Prefs o un altro
-cassetto (avvisa se manca MUI), la mountlist di esempio come
-SYS:Storage/DOSDrivers/NFS0 (con icona) e questa documentazione (AmigaGuide e testo, in inglese,
-italiano o entrambe) in SYS:Docs, SYS:Documentation o un altro cassetto.
+Il modo più semplice è l'icona Install-nfs-handler nel cassetto principale
+dell'archivio (Installer, sempre al livello Expert). Chiede la lingua, la
+licenza (va accettata) e il sistema (riconosciuto, si può cambiare), poi
+copia l'handler in L: e NFSDismount in C: (AmigaOS 4.1: niente
+NFSDismount). Passi facoltativi, ognuno si può saltare: gli strumenti di
+prova (AmigaOS 3.x e AROS 68k), NFSPrefs con la sua icona in SYS:Prefs o
+un altro cassetto (avvisa se manca MUI), la mountlist di esempio come
+SYS:Storage/DOSDrivers/NFS0 (con icona) e questa documentazione
+(AmigaGuide e testo, in inglese, italiano o entrambe) in SYS:Docs,
+SYS:Documentation o un altro cassetto.
 
 Per installare a mano, su AmigaOS 3.x e AROS 68k:
 
@@ -289,7 +290,16 @@ scritture falliscono con "protetto in scrittura".
     Le modifiche fatte tramite l'handler vengono notificate subito.
     Directory Opus aggiorna i suoi lister da solo.
   - I nomi con sequenze %XX si aprono normalmente da Workbench e Directory
-    Opus; la Shell di AmigaOS 3.9 toglie i '%' dai nomi digitati.
+    Opus; la Shell di AmigaOS 3.9 toglie i '%' dai nomi digitati. %2F ('/')
+    e %00 sono rifiutati ("nome non valido"): nessun nome sul server può
+    contenerli.
+  - "." e ".." per AmigaDOS sono nomi qualsiasi: come su FFS danno "oggetto
+    non trovato" (la cartella superiore è "/").
+  - Nomi lunghi: su AmigaOS 3.x e MorphOS un nome si vede al massimo con
+    106 caratteri (limite della FileInfoBlock; ogni carattere fuori dal
+    Latin-1 ne occupa 3, come %XX). Un nome più lungo sul server appare
+    tagliato e con quel nome non si apre: rinominalo sul server. AmigaOS
+    4.1 mostra fino a 255 caratteri.
   - Se il server si riavvia, l'operazione in corso in quel momento fallisce
     con "Nessun disco" (requester Riprova/Annulla): premi Riprova. I file
     aperti vengono riaperti da soli. Se il server è del tutto

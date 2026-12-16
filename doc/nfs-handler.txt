@@ -1,4 +1,4 @@
-NG-nfs-handler 1.2.4 -- NFS client filesystem handler for AmigaOS
+NG-nfs-handler 1.2.5 -- NFS client filesystem handler for AmigaOS
 =================================================================
 
 NG-nfs-handler mounts NFS exports from a Linux (or any NFSv3) server as a
@@ -46,15 +46,16 @@ The archive has one drawer per system: OS3/ (AmigaOS 3.x, 68k), OS4/
 (AmigaOS 4.1, PPC) and MOS/ (MorphOS, PPC). AROS 68k and ApolloOS use the
 OS3/ files.
 
-The easy way is the Install-NG-nfs-handler icon in the main drawer of the
-archive (Installer, always run at Expert level). It asks for the language, for the license (you must
-accept it) and for the system (detected, you can change it), then copies
-the handler to L: and NFSDismount to C: (AmigaOS 4.1: no NFSDismount).
-Optional steps, each of them can be skipped: the test tools (AmigaOS 3.x
-and AROS 68k), NFSPrefs with its icon in SYS:Prefs or another drawer (it
-tells you if MUI is missing), the example mountlist as
-SYS:Storage/DOSDrivers/NFS0 (with icon) and this documentation (AmigaGuide and text, English, Italian or
-both) in SYS:Docs, SYS:Documentation or another drawer.
+The easy way is the Install-nfs-handler icon in the main drawer of the
+archive (Installer, always run at Expert level). It asks for the language,
+for the license (you must accept it) and for the system (detected, you can
+change it), then copies the handler to L: and NFSDismount to C: (AmigaOS
+4.1: no NFSDismount). Optional steps, each of them can be skipped: the
+test tools (AmigaOS 3.x and AROS 68k), NFSPrefs with its icon in SYS:Prefs
+or another drawer (it tells you if MUI is missing), the example mountlist
+as SYS:Storage/DOSDrivers/NFS0 (with icon) and this documentation
+(AmigaGuide and text, English, Italian or both) in SYS:Docs,
+SYS:Documentation or another drawer.
 
 To install by hand, on AmigaOS 3.x and AROS 68k:
 
@@ -282,7 +283,15 @@ with "write protected".
     Changes made through the handler are notified at once. Note that
     Directory Opus refreshes its listers by itself.
   - Names with %XX sequences open fine from Workbench and Directory Opus;
-    the AmigaOS 3.9 Shell removes '%' from typed names.
+    the AmigaOS 3.9 Shell removes '%' from typed names. %2F ('/') and %00
+    are refused ("invalid component name"): no server name can contain them.
+  - "." and ".." are ordinary names for AmigaDOS: as on FFS they give
+    "object not found" (the parent directory is "/").
+  - Long names: on AmigaOS 3.x and MorphOS a name is shown with at most
+    106 characters (limit of the FileInfoBlock; each character outside
+    Latin-1 takes 3, as %XX). A longer server name appears truncated and
+    cannot be opened by that name: rename it on the server. AmigaOS 4.1
+    shows up to 255 characters.
   - If the server restarts, the operation running at that moment fails
     with "No disk present" (Retry/Cancel requester); press Retry. Open
     files are reopened automatically. If the server host is completely
