@@ -36,6 +36,25 @@ on ApolloOS (AROS 68k) on a Vampire V4. A native port to AROS i386 is planned.
 User documentation: [doc/nfs-handler.txt](doc/nfs-handler.txt) (English),
 [doc/nfs-handler.it.txt](doc/nfs-handler.it.txt) (Italiano).
 
+## Changelog
+
+### 1.2.5
+
+- AmigaOS 4.1: `ls -l` (and other programs that open locale.library or
+  timezone.library) no longer freezes access to all disks
+- `cd ..` no longer climbs a directory: `.` and `..` give "object not
+  found" as on FFS; `%2F` and `%00` in names are refused
+- timeouts no longer misfire when the system clock is changed
+- Amiga metadata are left untouched if they cannot be read (low memory),
+  instead of being rewritten without comment and H/S/P/A bits
+- documented: on AmigaOS 3.x and MorphOS names longer than 106 characters
+  are shown truncated
+- NFSPrefs 0.6: the About window shows the package version
+- archive `nfs-handler_<version>.lha` with drawer `nfs-handler/` and script
+  `Install-nfs-handler` (was `NG-nfs-handler`), as Easy2Install expects
+
+Earlier versions: see [dist/nfs-handler.readme](dist/nfs-handler.readme).
+
 ## Building
 
 Cross-compiled on Linux. AmigaOS 3.x: [bebbo's amiga-gcc](https://github.com/bebbo/amiga-gcc)
